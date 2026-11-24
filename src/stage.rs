@@ -81,7 +81,9 @@ pub fn kind_of(path: &Path) -> &'static str {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 const DOC_STYLE: &str = "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:80ch;margin:24px auto;padding:0 20px;color:#1b1e26;background:#fff}pre{background:#f3f4f7;padding:12px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #d9dce4;padding:4px 8px}</style>";
@@ -110,7 +112,9 @@ fn to_html(kind: &str, path: &Path, title: &str) -> Option<String> {
 pub fn media_root() -> PathBuf {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state")
+        });
     base.join("codey/media")
 }
 
@@ -153,7 +157,13 @@ impl Store {
         (id, n)
     }
 
-    pub fn add(&mut self, path: &Path, title: Option<&str>, live: bool, max_file: u64) -> Result<Entry, String> {
+    pub fn add(
+        &mut self,
+        path: &Path,
+        title: Option<&str>,
+        live: bool,
+        max_file: u64,
+    ) -> Result<Entry, String> {
         if !path.is_file() {
             return Err(format!("not a file: {}", path.display()));
         }
@@ -170,12 +180,17 @@ impl Store {
         let _ = fs::create_dir_all(&self.dir);
         let (id, n) = self.next();
         let kind = kind_of(path);
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
         let title = title.map(str::to_string).unwrap_or_else(|| name.clone());
         let file = if (live && kind != "video") || kind == "html" || oversize {
             path.to_string_lossy().into_owned()
         } else if kind == "markdown" || kind == "text" {
-            let html = to_html(kind, path, &title).ok_or_else(|| format!("cannot read {}", path.display()))?;
+            let html = to_html(kind, path, &title)
+                .ok_or_else(|| format!("cannot read {}", path.display()))?;
             let out = self.dir.join(format!("{n}-{name}.html"));
             fs::write(&out, html).map_err(|e| e.to_string())?;
             out.to_string_lossy().into_owned()
@@ -188,7 +203,11 @@ impl Store {
             id,
             n,
             title,
-            kind: if kind == "markdown" || kind == "text" { "html".into() } else { kind.into() },
+            kind: if kind == "markdown" || kind == "text" {
+                "html".into()
+            } else {
+                kind.into()
+            },
             file,
             source: Some(path.to_string_lossy().into_owned()),
             live,
@@ -359,7 +378,12 @@ pub fn gc(limits: &Limits, open_keys: &[String]) -> GcResult {
         .collect();
     let mut candidates: Vec<(u64, usize, u64, u64)> = Vec::new();
     for (si, store) in stores.iter().enumerate() {
-        let key = store.dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let key = store
+            .dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
         let protected_from = if open_keys.contains(&key) {
             store.entries.len().saturating_sub(limits.keep_per_tab)
         } else {

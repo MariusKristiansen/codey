@@ -1,9 +1,10 @@
 mod claude;
+mod doctor;
 mod ipc;
 mod mcp;
 mod pane;
-mod state;
 mod stage;
+mod state;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -19,6 +20,10 @@ use std::time::Duration;
 use vte::prelude::*;
 
 const APP_ID: &str = "io.github.codey";
+
+fn app_id() -> String {
+    std::env::var("CODEY_APP_ID").unwrap_or_else(|_| APP_ID.to_string())
+}
 const PALETTE: [&str; 16] = [
     "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
     "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
@@ -42,6 +47,8 @@ struct Tab {
     prompt_dirty: Cell<bool>,
     js_errors: RefCell<Vec<String>>,
     linked: RefCell<Option<(String, String)>>,
+    hooks_seen: Cell<bool>,
+    started: Cell<std::time::Instant>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
@@ -66,6 +73,9 @@ struct App {
     stage_total: Cell<u64>,
     restart_from: RefCell<Option<String>>,
     restart_banner: adw::Banner,
+    doctor_banner: adw::Banner,
+    findings: RefCell<Vec<doctor::Finding>>,
+    runtime_findings: RefCell<Vec<doctor::Finding>>,
 }
 
 fn shell() -> String {
@@ -73,7 +83,10 @@ fn shell() -> String {
 }
 
 fn quote(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c)) {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@".contains(c))
+    {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
@@ -94,7 +107,9 @@ impl App {
     }
 
     fn current_tab(&self) -> Option<Rc<Tab>> {
-        self.view.selected_page().and_then(|p| self.tab_for_page(&p))
+        self.view
+            .selected_page()
+            .and_then(|p| self.tab_for_page(&p))
     }
 
     fn current_cwd(&self) -> String {
@@ -122,19 +137,40 @@ impl App {
                 )
                 .as_bytes(),
             );
-            tab.page.set_indicator_icon(Some(&gio::ThemedIcon::new("dialog-warning-symbolic")));
+            tab.page
+                .set_indicator_icon(Some(&gio::ThemedIcon::new("dialog-warning-symbolic")));
             return;
         }
         let mut cmd = vec!["exec".to_string(), "claude".to_string()];
         cmd.extend(record.args.iter().cloned());
-        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "codey".into());
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "codey".into());
         let socket = ipc::socket_path().to_string_lossy().into_owned();
         let mcp = serde_json::json!({ "mcpServers": { "codey": {
             "command": exe, "args": ["mcp"], "env": { "CODEY_TAB": tab.uid, "CODEY_SOCKET": socket }
         } } });
         cmd.push("--mcp-config".into());
         cmd.push(mcp.to_string());
-        if let Some(id) = record.session_id.as_deref().filter(|id| claude::has_transcript(id)) {
+        let hook = |event: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": format!("{} hook {event}", quote(&exe)), "timeout": 5 }] }]);
+        let hooks: serde_json::Map<String, serde_json::Value> = [
+            "SessionStart",
+            "UserPromptSubmit",
+            "Stop",
+            "StopFailure",
+            "Notification",
+            "SessionEnd",
+        ]
+        .into_iter()
+        .map(|e| (e.to_string(), hook(e)))
+        .collect();
+        cmd.push("--settings".into());
+        cmd.push(serde_json::json!({ "hooks": hooks }).to_string());
+        let resumable = |id: &str| match record.transcript.as_deref() {
+            Some(t) if std::path::Path::new(t).is_file() => true,
+            _ => claude::has_transcript(id),
+        };
+        if let Some(id) = record.session_id.as_deref().filter(|id| resumable(id)) {
             cmd.push("--resume".into());
             cmd.push(id.to_string());
         }
@@ -145,8 +181,14 @@ impl App {
         let env_tab = format!("CODEY_TAB={}", tab.uid);
         let env_socket = format!("CODEY_SOCKET={socket}");
         let envv = [env_tab.as_str(), env_socket.as_str()];
-        let cwd = if std::path::Path::new(&record.cwd).is_dir() { record.cwd.clone() } else { state::home_dir() };
+        let cwd = if std::path::Path::new(&record.cwd).is_dir() {
+            record.cwd.clone()
+        } else {
+            state::home_dir()
+        };
         tab.running.set(true);
+        tab.hooks_seen.set(false);
+        tab.started.set(std::time::Instant::now());
         let weak_tab = Rc::downgrade(tab);
         tab.term.spawn_async(
             vte::PtyFlags::DEFAULT,
@@ -180,7 +222,9 @@ impl App {
 
     fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
         let term = vte::Terminal::new();
-        term.set_font(Some(&gtk::pango::FontDescription::from_string(&self.config.font)));
+        term.set_font(Some(&gtk::pango::FontDescription::from_string(
+            &self.config.font,
+        )));
         term.set_font_scale(self.font_scale.get());
         term.set_scrollback_lines(self.config.scrollback_lines);
         term.set_scroll_on_keystroke(true);
@@ -191,7 +235,11 @@ impl App {
         term.set_vexpand(true);
         let palette: Vec<gdk::RGBA> = PALETTE.iter().map(|c| rgba(c)).collect();
         let palette_refs: Vec<&gdk::RGBA> = palette.iter().collect();
-        term.set_colors(Some(&rgba("#e6e6e6")), Some(&rgba("#282c34")), &palette_refs);
+        term.set_colors(
+            Some(&rgba("#e6e6e6")),
+            Some(&rgba("#282c34")),
+            &palette_refs,
+        );
 
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -230,6 +278,8 @@ impl App {
             prompt_dirty: Cell::new(false),
             js_errors: RefCell::new(Vec::new()),
             linked: RefCell::new(None),
+            hooks_seen: Cell::new(false),
+            started: Cell::new(std::time::Instant::now()),
             monitors: RefCell::new(Vec::new()),
         });
         self.tabs.borrow_mut().push(tab.clone());
@@ -238,7 +288,13 @@ impl App {
         if let Some(note) = pending {
             tab.notes.borrow_mut().push(note);
         }
-        if tab.record.borrow().pane_open && tab.store.borrow().as_ref().is_some_and(|s| !s.entries.is_empty()) {
+        if tab.record.borrow().pane_open
+            && tab
+                .store
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| !s.entries.is_empty())
+        {
             self.show_pane(&tab);
         }
         self.spawn(&tab);
@@ -271,9 +327,14 @@ impl App {
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
             let shift_enter = enter && shift && !ctrl;
             if let Some(tab) = weak_tab.upgrade() {
-                if (enter && !shift) || (ctrl && matches!(key, gdk::Key::c | gdk::Key::C | gdk::Key::u | gdk::Key::U)) {
+                if (enter && !shift)
+                    || (ctrl
+                        && matches!(key, gdk::Key::c | gdk::Key::C | gdk::Key::u | gdk::Key::U))
+                {
                     tab.prompt_dirty.set(false);
-                } else if shift_enter || (!ctrl && key.to_unicode().is_some_and(|c| !c.is_control())) {
+                } else if shift_enter
+                    || (!ctrl && key.to_unicode().is_some_and(|c| !c.is_control()))
+                {
                     tab.prompt_dirty.set(true);
                 }
             }
@@ -328,37 +389,182 @@ impl App {
             if pid == 0 {
                 continue;
             }
-            let Some(s) = sessions.values().find(|s| claude::is_descendant(s.pid, pid)) else {
-                continue;
-            };
-            let (media, pane_open, pending_note) = {
+            let live = sessions
+                .values()
+                .find(|s| claude::is_descendant(s.pid, pid));
+            if tab.hooks_seen.get() {
+                let args = claude::resume_args(pid);
+                let hook_session = tab.record.borrow().session_id.clone();
+                if let Some(s) = live {
+                    if hook_session.as_deref().is_some_and(|h| h != s.session_id) {
+                        self.runtime_finding(doctor::Finding::problem(
+                            "hooks vs sessions files",
+                            format!(
+                                "tab \"{}\": hooks say session {}, the sessions file says {}",
+                                tab.page.title(),
+                                hook_session.unwrap_or_default(),
+                                s.session_id
+                            ),
+                        ));
+                    }
+                    if let Some(name) = &s.name {
+                        tab.record.borrow_mut().name = Some(name.clone());
+                    }
+                }
+                if !args.is_empty()
+                    || std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                        .is_ok_and(|c| c.trim() == "claude")
+                {
+                    tab.record.borrow_mut().args = args;
+                }
                 let r = tab.record.borrow();
-                (r.media.clone(), r.pane_open, r.pending_note.clone())
-            };
-            *tab.record.borrow_mut() = TabRecord {
-                cwd: s.cwd.clone(),
-                session_id: Some(s.session_id.clone()),
-                args: s.args.clone(),
-                name: s.name.clone(),
-                media,
-                pane_open,
-                pending_note,
-            };
-            tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
-            tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
-            let busy = s.busy();
-            tab.page.set_loading(busy);
-            if tab.was_busy.get() && !busy && Some(&tab.page) != selected.as_ref() {
-                tab.page.set_needs_attention(true);
+                tab.page.set_title(r.name.as_deref().unwrap_or("claude"));
+                tab.page.set_tooltip(&format!(
+                    "{}\n{}",
+                    r.cwd,
+                    r.session_id.as_deref().unwrap_or("")
+                ));
+            } else {
+                if tab.running.get()
+                    && tab.started.get().elapsed() > Duration::from_secs(20)
+                    && live.is_some()
+                {
+                    self.runtime_finding(doctor::Finding::problem(
+                        "hooks",
+                        format!("no hook events from tab \"{}\" after 20 s; codey falls back to the sessions files", tab.page.title()),
+                    ));
+                }
+                let Some(s) = live else { continue };
+                {
+                    let mut r = tab.record.borrow_mut();
+                    r.cwd = s.cwd.clone();
+                    r.session_id = Some(s.session_id.clone());
+                    r.args = s.args.clone();
+                    r.name = s.name.clone();
+                }
+                tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
+                tab.page
+                    .set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
+                let busy = s.busy();
+                tab.page.set_loading(busy);
+                if tab.was_busy.get() && !busy && Some(&tab.page) != selected.as_ref() {
+                    tab.page.set_needs_attention(true);
+                }
+                tab.was_busy.set(busy);
             }
-            tab.was_busy.set(busy);
             self.link_session(tab);
-            if !busy {
+            if !tab.was_busy.get() {
                 self.deliver_notes(tab);
             }
         }
         self.save_if_changed();
         self.try_restart();
+    }
+
+    fn apply_hook(&self, tab: &Rc<Tab>, event: &str, data: &serde_json::Value) {
+        tab.hooks_seen.set(true);
+        let field = |k: &str| data.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        {
+            let mut r = tab.record.borrow_mut();
+            if let Some(id) = field("session_id") {
+                r.session_id = Some(id);
+            }
+            if let Some(t) = field("transcript_path") {
+                r.transcript = Some(t);
+            }
+            if event == "SessionStart"
+                && let Some(cwd) = field("cwd")
+            {
+                r.cwd = cwd;
+            }
+        }
+        let selected = self.view.selected_page().as_ref() == Some(&tab.page);
+        let busy = match event {
+            "UserPromptSubmit" => true,
+            "Notification" => {
+                let kind = field("notification_type").unwrap_or_default();
+                let message = field("message").unwrap_or_default().to_lowercase();
+                let idle_reminder =
+                    kind == "idle_prompt" || message.contains("waiting for your input");
+                if !selected {
+                    tab.page.set_needs_attention(true);
+                }
+                if idle_reminder {
+                    tab.was_busy.get()
+                } else {
+                    true
+                }
+            }
+            "Stop" | "StopFailure" => {
+                if tab.was_busy.get() && !selected {
+                    tab.page.set_needs_attention(true);
+                }
+                false
+            }
+            _ => false,
+        };
+        tab.was_busy.set(busy);
+        tab.page.set_loading(busy && event != "Notification");
+        self.link_session(tab);
+        self.save_if_changed();
+        if !busy {
+            self.deliver_notes(tab);
+        }
+        self.try_restart();
+    }
+
+    fn runtime_finding(&self, finding: doctor::Finding) {
+        let mut list = self.runtime_findings.borrow_mut();
+        if list.contains(&finding) {
+            return;
+        }
+        eprintln!("codey doctor: {}: {}", finding.area, finding.detail);
+        list.push(finding);
+        drop(list);
+        self.update_doctor_banner();
+    }
+
+    fn all_findings(&self) -> Vec<doctor::Finding> {
+        let mut all = self.findings.borrow().clone();
+        all.extend(self.runtime_findings.borrow().iter().cloned());
+        all
+    }
+
+    fn update_doctor_banner(&self) {
+        let problems = self.all_findings().iter().filter(|f| !f.ok).count();
+        if problems == 0 {
+            self.doctor_banner.set_revealed(false);
+            return;
+        }
+        self.doctor_banner.set_title(&format!(
+            "codey's checks of Claude Code's internals found {problems} problem{}. Some features may not work.",
+            if problems == 1 { "" } else { "s" }
+        ));
+        self.doctor_banner.set_revealed(true);
+    }
+
+    fn show_doctor_details(&self) {
+        let dialog = adw::AlertDialog::new(
+            Some("codey doctor"),
+            Some(&doctor::report(&self.all_findings())),
+        );
+        dialog.add_response("close", "Close");
+        dialog.present(Some(&self.window));
+    }
+
+    fn run_static_checks(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(findings) = gio::spawn_blocking(doctor::static_checks).await else {
+                return;
+            };
+            let Some(app) = weak.upgrade() else { return };
+            for f in findings.iter().filter(|f| !f.ok) {
+                eprintln!("codey doctor: {}: {}", f.area, f.detail);
+            }
+            *app.findings.borrow_mut() = findings;
+            app.update_doctor_banner();
+        });
     }
 
     fn open_session(self: &Rc<Self>, session_id: &str) -> Result<(), String> {
@@ -371,7 +577,8 @@ impl App {
         match existing {
             Some(t) => self.view.set_selected_page(&t.page),
             None => {
-                if let Some(pids) = claude::running_elsewhere(&claude::live_sessions(), session_id) {
+                if let Some(pids) = claude::running_elsewhere(&claude::live_sessions(), session_id)
+                {
                     return Err(format!(
                         "session {session_id} is already running in another terminal (claude pid {}); close it there first",
                         pids[0]
@@ -379,13 +586,17 @@ impl App {
                 }
                 let info = claude::transcript(session_id);
                 let record = TabRecord {
-                    cwd: info.as_ref().and_then(|i| i.cwd.clone()).unwrap_or_else(state::home_dir),
+                    cwd: info
+                        .as_ref()
+                        .and_then(|i| i.cwd.clone())
+                        .unwrap_or_else(state::home_dir),
                     session_id: Some(session_id.to_string()),
                     args: self.config.claude_args.clone(),
                     name: info.and_then(|i| i.title),
                     media: stage::find_by_session(session_id),
                     pane_open: false,
                     pending_note: None,
+                    transcript: None,
                 };
                 self.open_tab(record, true);
             }
@@ -410,25 +621,29 @@ impl App {
 
 fn watch_for_shutdown(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
-    gio::bus_get(gio::BusType::System, None::<&gio::Cancellable>, move |bus| {
-        let Ok(bus) = bus else { return };
-        let subscription = bus.subscribe_to_signal(
-            Some("org.freedesktop.login1"),
-            Some("org.freedesktop.login1.Manager"),
-            Some("PrepareForShutdown"),
-            Some("/org/freedesktop/login1"),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |signal| {
-                if signal.parameters.child_value(0).get::<bool>() == Some(true)
-                    && let Some(app) = weak.upgrade()
-                {
-                    app.shutting_down.set(true);
-                }
-            },
-        );
-        std::mem::forget(subscription);
-    });
+    gio::bus_get(
+        gio::BusType::System,
+        None::<&gio::Cancellable>,
+        move |bus| {
+            let Ok(bus) = bus else { return };
+            let subscription = bus.subscribe_to_signal(
+                Some("org.freedesktop.login1"),
+                Some("org.freedesktop.login1.Manager"),
+                Some("PrepareForShutdown"),
+                Some("/org/freedesktop/login1"),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    if signal.parameters.child_value(0).get::<bool>() == Some(true)
+                        && let Some(app) = weak.upgrade()
+                    {
+                        app.shutting_down.set(true);
+                    }
+                },
+            );
+            std::mem::forget(subscription);
+        },
+    );
 }
 
 fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
@@ -447,7 +662,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gtk::Window::set_default_icon_name(APP_ID);
 
     let view = adw::TabView::new();
-    let tab_bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(true).build();
+    let tab_bar = adw::TabBar::builder()
+        .view(&view)
+        .autohide(false)
+        .expand_tabs(true)
+        .build();
 
     let header = adw::HeaderBar::new();
     let new_tab = gtk::Button::from_icon_name("tab-new-symbolic");
@@ -460,10 +679,18 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .build();
     header.pack_end(&pane_button);
 
-    let restart_banner = adw::Banner::builder().button_label("Cancel").revealed(false).build();
+    let restart_banner = adw::Banner::builder()
+        .button_label("Cancel")
+        .revealed(false)
+        .build();
+    let doctor_banner = adw::Banner::builder()
+        .button_label("Details")
+        .revealed(false)
+        .build();
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.add_top_bar(&restart_banner);
+    toolbar.add_top_bar(&doctor_banner);
     toolbar.add_top_bar(&tab_bar);
     toolbar.set_content(Some(&view));
 
@@ -497,6 +724,15 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         stage_total: Cell::new(0),
         restart_from: RefCell::new(None),
         restart_banner: restart_banner.clone(),
+        doctor_banner: doctor_banner.clone(),
+        findings: RefCell::new(Vec::new()),
+        runtime_findings: RefCell::new(Vec::new()),
+    });
+    let weak = Rc::downgrade(&app);
+    doctor_banner.connect_button_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.show_doctor_details();
+        }
     });
     let weak = Rc::downgrade(&app);
     restart_banner.connect_button_clicked(move |_| {
@@ -563,7 +799,13 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     view.connect_close_page(move |view, page| {
         view.close_page_finish(page, true);
         if let Some(app) = weak.upgrade() {
-            let closed: Vec<String> = app.tabs.borrow().iter().filter(|t| &t.page == page).map(|t| t.uid.clone()).collect();
+            let closed: Vec<String> = app
+                .tabs
+                .borrow()
+                .iter()
+                .filter(|t| &t.page == page)
+                .map(|t| t.uid.clone())
+                .collect();
             for uid in closed {
                 app.cancel_asks(&uid);
             }
@@ -616,9 +858,16 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let saved = state::load();
     *app.last_saved.borrow_mut() = saved.clone();
     if saved.tabs.is_empty() {
-        app.open_tab(TabRecord::new(state::home_dir(), app.config.claude_args.clone()), true);
+        app.open_tab(
+            TabRecord::new(state::home_dir(), app.config.claude_args.clone()),
+            true,
+        );
     } else {
-        let tabs: Vec<Rc<Tab>> = saved.tabs.iter().map(|r| app.open_tab(r.clone(), false)).collect();
+        let tabs: Vec<Rc<Tab>> = saved
+            .tabs
+            .iter()
+            .map(|r| app.open_tab(r.clone(), false))
+            .collect();
         if let Some(t) = tabs.get(saved.selected).or(tabs.first()) {
             view.set_selected_page(&t.page);
             t.term.grab_focus();
@@ -628,6 +877,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     app.restoring.set(false);
     app.sync_pane_button();
     app.stage_gc();
+    app.run_static_checks();
 
     let weak = Rc::downgrade(&app);
     glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
@@ -645,7 +895,12 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 fn drop_inherited_claude_env() {
     let inherited: Vec<String> = std::env::vars_os()
         .filter_map(|(k, _)| k.into_string().ok())
-        .filter(|k| k == "CLAUDECODE" || k.starts_with("CLAUDE_CODE_") || k == "CLAUDE_PID" || k == "CLAUDE_EFFORT")
+        .filter(|k| {
+            k == "CLAUDECODE"
+                || k.starts_with("CLAUDE_CODE_")
+                || k == "CLAUDE_PID"
+                || k == "CLAUDE_EFFORT"
+        })
         .collect();
     for key in inherited {
         unsafe { std::env::remove_var(key) };
@@ -673,49 +928,97 @@ struct Listing {
     codey_running: bool,
     open: Vec<OpenTab>,
     recent: Vec<Recent>,
+    problems: Vec<String>,
 }
 
 fn codey_running() -> bool {
     let me = std::process::id().to_string();
-    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        name.chars().all(|c| c.is_ascii_digit())
-            && name != me
-            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "codey")
-    })
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.chars().all(|c| c.is_ascii_digit())
+                && name != me
+                && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "codey")
+        })
 }
 
 fn print_listing() {
     let saved = state::load();
     let sessions = claude::live_sessions();
     let live: Vec<&claude::LiveSession> = sessions.values().collect();
-    let elsewhere = |id: Option<&String>| id.and_then(|id| claude::running_elsewhere(&sessions, id));
-    let open: Vec<OpenTab> = saved
-        .tabs
-        .iter()
-        .map(|r| {
-            let l = live.iter().find(|l| Some(&l.session_id) == r.session_id.as_ref());
-            OpenTab {
-                session_id: r.session_id.clone(),
-                title: l
-                    .and_then(|l| l.name.clone())
-                    .or_else(|| r.name.clone())
-                    .unwrap_or_else(|| "claude".into()),
-                cwd: r.cwd.clone(),
-                status: l.map(|l| if l.busy() { "busy" } else { "idle" }).unwrap_or("stopped").into(),
-                elsewhere_pids: elsewhere(r.session_id.as_ref()),
-            }
+    let elsewhere =
+        |id: Option<&String>| id.and_then(|id| claude::running_elsewhere(&sessions, id));
+    let running = ipc::request_tabless(serde_json::json!({ "cmd": "status" }))
+        .ok()
+        .filter(|r| r["ok"].as_bool() == Some(true));
+    let problems: Vec<String> = running
+        .as_ref()
+        .and_then(|r| r["problems"].as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect()
         })
-        .collect();
-    let open_ids: Vec<&String> = saved.tabs.iter().filter_map(|r| r.session_id.as_ref()).collect();
+        .unwrap_or_default();
+    let from_codey: Option<Vec<OpenTab>> =
+        running
+            .as_ref()
+            .and_then(|r| r["tabs"].as_array())
+            .map(|tabs| {
+                tabs.iter()
+                    .map(|t| OpenTab {
+                        session_id: t["session_id"].as_str().map(str::to_string),
+                        title: t["title"].as_str().unwrap_or("claude").to_string(),
+                        cwd: t["cwd"].as_str().unwrap_or_default().to_string(),
+                        status: t["status"].as_str().unwrap_or("idle").to_string(),
+                        elsewhere_pids: None,
+                    })
+                    .collect()
+            });
+    let open: Vec<OpenTab> = from_codey.unwrap_or_else(|| {
+        saved
+            .tabs
+            .iter()
+            .map(|r| {
+                let l = live
+                    .iter()
+                    .find(|l| Some(&l.session_id) == r.session_id.as_ref());
+                OpenTab {
+                    session_id: r.session_id.clone(),
+                    title: l
+                        .and_then(|l| l.name.clone())
+                        .or_else(|| r.name.clone())
+                        .unwrap_or_else(|| "claude".into()),
+                    cwd: r.cwd.clone(),
+                    status: l
+                        .map(|l| if l.busy() { "busy" } else { "idle" })
+                        .unwrap_or("stopped")
+                        .into(),
+                    elsewhere_pids: elsewhere(r.session_id.as_ref()),
+                }
+            })
+            .collect()
+    });
+    let open_ids: Vec<&String> = open.iter().filter_map(|t| t.session_id.as_ref()).collect();
     let recent = claude::recent_transcripts(40)
         .into_iter()
         .filter(|t| !open_ids.contains(&&t.session_id))
         .take(12)
-        .map(|t| Recent { elsewhere_pids: elsewhere(Some(&t.session_id)), transcript: t })
+        .map(|t| Recent {
+            elsewhere_pids: elsewhere(Some(&t.session_id)),
+            transcript: t,
+        })
         .collect();
-    let listing = Listing { codey_running: codey_running(), open, recent };
+    let listing = Listing {
+        codey_running: running.is_some() || codey_running(),
+        open,
+        recent,
+        problems,
+    };
     println!("{}", serde_json::to_string(&listing).unwrap_or_default());
 }
 
@@ -743,6 +1046,23 @@ fn usage() {
 fn main() -> glib::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
+        Some("hook") => {
+            ipc::hook(argv.get(1).map(String::as_str).unwrap_or_default());
+            return glib::ExitCode::SUCCESS;
+        }
+        Some("doctor") => {
+            match ipc::request_tabless(serde_json::json!({ "cmd": "doctor" }))
+                .ok()
+                .and_then(|r| r["report"].as_str().map(str::to_string))
+            {
+                Some(report) => print!("{report}"),
+                None => {
+                    println!("(no running codey answered: static checks only)");
+                    print!("{}", doctor::report(&doctor::static_checks()));
+                }
+            }
+            return glib::ExitCode::SUCCESS;
+        }
         Some("show" | "watch" | "ask" | "debug" | "restart") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
@@ -771,7 +1091,7 @@ fn main() -> glib::ExitCode {
     }
     drop_inherited_claude_env();
     let gapp = adw::Application::builder()
-        .application_id(APP_ID)
+        .application_id(app_id())
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     let holder: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
@@ -789,7 +1109,11 @@ fn main() -> glib::ExitCode {
             _ => {
                 let app = build(gapp);
                 *holder.borrow_mut() = Some(app.clone());
-                if args.is_empty() { Ok(()) } else { handle_args(&app, &args, cwd) }
+                if args.is_empty() {
+                    Ok(())
+                } else {
+                    handle_args(&app, &args, cwd)
+                }
             }
         };
         match result {
@@ -804,7 +1128,13 @@ fn main() -> glib::ExitCode {
     if RESTART.load(Ordering::SeqCst) {
         use std::os::unix::process::CommandExt;
         let exe = std::env::current_exe()
-            .map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)").to_string()))
+            .map(|p| {
+                PathBuf::from(
+                    p.to_string_lossy()
+                        .trim_end_matches(" (deleted)")
+                        .to_string(),
+                )
+            })
             .unwrap_or_else(|_| PathBuf::from("codey"));
         let err = std::process::Command::new(&exe).exec();
         eprintln!("codey: restart failed: {err}");

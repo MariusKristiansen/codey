@@ -97,20 +97,29 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
                 .iter()
                 .map(|o| {
                     (
-                        o.get("label").and_then(|l| l.as_str()).unwrap_or("?").to_string(),
+                        o.get("label")
+                            .and_then(|l| l.as_str())
+                            .unwrap_or("?")
+                            .to_string(),
                         o.get("image").and_then(|l| l.as_str()).map(str::to_string),
                     )
                 })
                 .collect();
             let stream = ipc::connect()?;
             if let Ok(clone) = stream.try_clone() {
-                in_flight.lock().map_err(|e| e.to_string())?.insert(key.to_string(), clone);
+                in_flight
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .insert(key.to_string(), clone);
             }
             let reply = ipc::request_on(stream, ipc::ask_request(question, &options));
             if let Ok(mut map) = in_flight.lock() {
                 map.remove(key);
             }
-            Ok(format!("The user picked: {}", reply?["label"].as_str().unwrap_or_default()))
+            Ok(format!(
+                "The user picked: {}",
+                reply?["label"].as_str().unwrap_or_default()
+            ))
         }
         _ => Err(format!("unknown tool {name}")),
     }
@@ -133,7 +142,9 @@ pub fn serve() {
     let in_flight: InFlight = Arc::new(Mutex::new(HashMap::new()));
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         let method = msg["method"].as_str().unwrap_or_default().to_string();
         if method == "notifications/cancelled" {
             let key = msg["params"]["requestId"].to_string();
@@ -142,7 +153,9 @@ pub fn serve() {
             }
             continue;
         }
-        let Some(id) = msg.get("id").cloned() else { continue };
+        let Some(id) = msg.get("id").cloned() else {
+            continue;
+        };
         match method.as_str() {
             "initialize" => write(
                 &out,
@@ -165,8 +178,14 @@ pub fn serve() {
                     let name = msg["params"]["name"].as_str().unwrap_or_default();
                     let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
                     let reply = match call(name, &args, &id.to_string(), &in_flight) {
-                        Ok(text) => respond(&id, json!({ "content": [{ "type": "text", "text": text }] })),
-                        Err(e) => respond(&id, json!({ "content": [{ "type": "text", "text": e }], "isError": true })),
+                        Ok(text) => respond(
+                            &id,
+                            json!({ "content": [{ "type": "text", "text": text }] }),
+                        ),
+                        Err(e) => respond(
+                            &id,
+                            json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+                        ),
                     };
                     write(&out, &reply);
                 });

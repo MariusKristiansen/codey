@@ -75,10 +75,16 @@ fn ancestors(pid: i32) -> Vec<i32> {
 }
 
 fn comm(pid: i32) -> String {
-    fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
+    fs::read_to_string(format!("/proc/{pid}/comm"))
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
-pub fn running_elsewhere(sessions: &HashMap<i32, LiveSession>, session_id: &str) -> Option<Vec<i32>> {
+pub fn running_elsewhere(
+    sessions: &HashMap<i32, LiveSession>,
+    session_id: &str,
+) -> Option<Vec<i32>> {
     sessions
         .values()
         .filter(|s| s.session_id == session_id)
@@ -93,7 +99,7 @@ fn is_uuid(s: &str) -> bool {
         && s.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
 }
 
-fn resume_args(pid: i32) -> Vec<String> {
+pub fn resume_args(pid: i32) -> Vec<String> {
     let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
         return Vec::new();
     };
@@ -110,9 +116,14 @@ fn resume_args(pid: i32) -> Vec<String> {
             continue;
         }
         match a.as_str() {
-            "-r" | "-resume" | "--resume" | "--session-id" | "-n" | "--name" | "--mcp-config" => skip = true,
+            "-r" | "-resume" | "--resume" | "--session-id" | "-n" | "--name" | "--mcp-config"
+            | "--settings" => skip = true,
             "-c" | "--continue" | "--fork-session" | "-p" | "--print" => {}
-            s if s.starts_with("--resume=") || s.starts_with("--session-id=") || s.starts_with("--name=") || s.starts_with("--mcp-config=") => {}
+            s if s.starts_with("--resume=")
+                || s.starts_with("--session-id=")
+                || s.starts_with("--name=")
+                || s.starts_with("--mcp-config=")
+                || s.starts_with("--settings=") => {}
             s if is_uuid(s) => {}
             _ => out.push(a),
         }
@@ -130,8 +141,12 @@ pub fn live_sessions() -> HashMap<i32, LiveSession> {
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
-        let Ok(s) = serde_json::from_str::<SessionFile>(&text) else { continue };
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(s) = serde_json::from_str::<SessionFile>(&text) else {
+            continue;
+        };
         if s.kind.as_deref() != Some("interactive") {
             continue;
         }
@@ -180,7 +195,9 @@ fn transcript_path(session_id: &str) -> Option<PathBuf> {
 
 fn head(path: &std::path::Path, bytes: u64) -> String {
     use std::io::Read;
-    let Ok(f) = fs::File::open(path) else { return String::new() };
+    let Ok(f) = fs::File::open(path) else {
+        return String::new();
+    };
     let mut buf = Vec::new();
     let _ = f.take(bytes).read_to_end(&mut buf);
     String::from_utf8_lossy(&buf).into_owned()
@@ -198,7 +215,9 @@ fn first_cwd(path: &std::path::Path) -> Option<String> {
 
 fn tail(path: &std::path::Path, bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let Ok(mut f) = fs::File::open(path) else {
+        return String::new();
+    };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let _ = f.seek(SeekFrom::Start(len.saturating_sub(bytes)));
     let mut buf = Vec::new();
@@ -219,7 +238,9 @@ fn read_transcript(path: &std::path::Path) -> Option<Transcript> {
     let text = tail(path, 512 * 1024);
     let (mut custom, mut ai) = (None, None);
     for line in text.lines().rev() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
         let field = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
         match v.get("type").and_then(|t| t.as_str()) {
             Some("custom-title") if custom.is_none() => custom = field("customTitle"),
@@ -230,7 +251,12 @@ fn read_transcript(path: &std::path::Path) -> Option<Transcript> {
             break;
         }
     }
-    Some(Transcript { session_id, title: custom.or(ai), cwd: first_cwd(path), modified })
+    Some(Transcript {
+        session_id,
+        title: custom.or(ai),
+        cwd: first_cwd(path),
+        modified,
+    })
 }
 
 pub fn transcript(session_id: &str) -> Option<Transcript> {
@@ -238,17 +264,30 @@ pub fn transcript(session_id: &str) -> Option<Transcript> {
 }
 
 pub fn recent_transcripts(limit: usize) -> Vec<Transcript> {
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(home().join(".claude/projects"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|d| fs::read_dir(d.path()).ok())
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-        .collect();
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> =
+        fs::read_dir(home().join(".claude/projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|d| fs::read_dir(d.path()).ok())
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+            .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.into_iter().take(limit).filter_map(|(_, p)| read_transcript(&p)).collect()
+    files
+        .into_iter()
+        .take(limit)
+        .filter_map(|(_, p)| read_transcript(&p))
+        .collect()
+}
+
+pub fn head_of(path: &std::path::Path, bytes: u64) -> String {
+    head(path, bytes)
+}
+
+pub fn tail_of(path: &std::path::Path, bytes: u64) -> String {
+    tail(path, bytes)
 }

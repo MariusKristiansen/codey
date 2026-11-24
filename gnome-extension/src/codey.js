@@ -168,6 +168,11 @@ class Indicator extends PanelMenu.Button {
             return;
         }
 
+        if (data.problems?.length) {
+            const warn = new PopupMenu.PopupMenuItem(`⚠ codey: ${data.problems.length} problem${data.problems.length === 1 ? '' : 's'} with Claude Code internals (run codey doctor)`, {reactive: false});
+            this.menu.addMenuItem(warn);
+        }
+
         if (data.open.length) {
             this._section(data.codey_running ? 'Open tabs' : 'Tabs (reopen with codey)');
             for (const tab of data.open) {

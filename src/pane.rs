@@ -15,7 +15,9 @@ pub struct PendingAsk {
 }
 
 pub fn open_sandbox() {
-    let Some(context) = webkit::WebContext::default() else { return };
+    let Some(context) = webkit::WebContext::default() else {
+        return;
+    };
     let media = stage::media_root();
     let _ = std::fs::create_dir_all(&media);
     for path in [media, PathBuf::from("/tmp")] {
@@ -28,7 +30,9 @@ pub fn open_sandbox() {
 pub fn install_stage_page() -> String {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state")
+        });
     let path = base.join("codey/stage.html");
     let _ = std::fs::create_dir_all(base.join("codey"));
     let _ = std::fs::write(&path, include_str!("../assets/stage.html"));
@@ -83,7 +87,8 @@ impl App {
             let weak = weak.clone();
             glib::spawn_future_local(async move {
                 let input = gio::DataInputStream::new(&conn.input_stream());
-                let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await else {
+                let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await
+                else {
                     return;
                 };
                 let Some(app) = weak.upgrade() else { return };
@@ -100,6 +105,40 @@ impl App {
 
     fn handle_request(self: &Rc<Self>, req: &Value, conn: &gio::SocketConnection) -> Option<Value> {
         let err = |e: String| Some(json!({ "ok": false, "error": e }));
+        match req["cmd"].as_str().unwrap_or_default() {
+            "doctor" => {
+                return Some(
+                    json!({ "ok": true, "report": crate::doctor::report(&self.all_findings()) }),
+                );
+            }
+            "status" => {
+                let tabs: Vec<Value> = self
+                    .tabs
+                    .borrow()
+                    .iter()
+                    .map(|t| {
+                        let r = t.record.borrow();
+                        json!({
+                            "session_id": r.session_id,
+                            "title": r.name.clone().unwrap_or_else(|| "claude".into()),
+                            "cwd": r.cwd,
+                            "status": if !t.running.get() { "stopped" } else if t.was_busy.get() { "busy" } else { "idle" },
+                            "hooks": t.hooks_seen.get(),
+                            "notes_waiting": t.notes.borrow().len(),
+                            "prompt_dirty": t.prompt_dirty.get(),
+                        })
+                    })
+                    .collect();
+                let problems: Vec<String> = self
+                    .all_findings()
+                    .into_iter()
+                    .filter(|f| !f.ok)
+                    .map(|f| format!("{}: {}", f.area, f.detail))
+                    .collect();
+                return Some(json!({ "ok": true, "tabs": tabs, "problems": problems }));
+            }
+            _ => {}
+        }
         let uid = req["tab"].as_str().unwrap_or_default();
         let Some(tab) = self.tab_by_uid(uid) else {
             return err(format!("no codey tab {uid}"));
@@ -134,7 +173,10 @@ impl App {
                             .map(|o| {
                                 (
                                     o["label"].as_str().unwrap_or("?").to_string(),
-                                    o["path"].as_str().filter(|p| !p.is_empty()).map(str::to_string),
+                                    o["path"]
+                                        .as_str()
+                                        .filter(|p| !p.is_empty())
+                                        .map(str::to_string),
                                 )
                             })
                             .collect()
@@ -151,12 +193,18 @@ impl App {
                     .collect();
                 self.pending_asks.borrow_mut().insert(
                     id,
-                    PendingAsk { tab: tab.uid.clone(), conn: conn.clone(), labels: options.into_iter().map(|o| o.0).collect() },
+                    PendingAsk {
+                        tab: tab.uid.clone(),
+                        conn: conn.clone(),
+                        labels: options.into_iter().map(|o| o.0).collect(),
+                    },
                 );
                 let weak = Rc::downgrade(self);
                 let input = conn.input_stream();
                 glib::spawn_future_local(async move {
-                    let _ = input.read_future(vec![0u8; 1], glib::Priority::DEFAULT).await;
+                    let _ = input
+                        .read_future(vec![0u8; 1], glib::Priority::DEFAULT)
+                        .await;
                     let Some(app) = weak.upgrade() else { return };
                     let gone = app.pending_asks.borrow_mut().remove(&id);
                     if let Some(a) = gone
@@ -165,7 +213,13 @@ impl App {
                         tab_js(&tab, &format!("codey.askCancelled({id})"));
                     }
                 });
-                self.js(&tab, &format!("codey.ask({})", json!({ "id": id, "question": question, "options": js_options })));
+                self.js(
+                    &tab,
+                    &format!(
+                        "codey.ask({})",
+                        json!({ "id": id, "question": question, "options": js_options })
+                    ),
+                );
                 self.show_pane(&tab);
                 if self.view.selected_page().as_ref() != Some(&tab.page) {
                     tab.page.set_needs_attention(true);
@@ -194,14 +248,38 @@ impl App {
                     .as_str()
                     .filter(|n| !n.is_empty())
                     .map(str::to_string)
-                    .unwrap_or_else(|| "[codey] codey restarted on the new build; carry on where you left off.".into());
+                    .unwrap_or_else(|| {
+                        "[codey] codey restarted on the new build; carry on where you left off."
+                            .into()
+                    });
                 tab.record.borrow_mut().pending_note = Some(note);
                 *self.restart_from.borrow_mut() = Some(tab.uid.clone());
                 let busy = self.busy_tabs(&tab.uid);
                 self.try_restart();
                 Some(json!({ "ok": true, "busy": busy }))
             }
-            "debug-errors" => Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") })),
+            "hook" => {
+                if std::env::var_os("CODEY_DEBUG").is_some() {
+                    eprintln!("codey hook {}: {}", req["event"], req["data"]);
+                }
+                self.apply_hook(
+                    &tab,
+                    req["event"].as_str().unwrap_or_default(),
+                    &req["data"],
+                );
+                Some(json!({ "ok": true }))
+            }
+            "debug-screen" => {
+                let text = tab
+                    .term
+                    .text_format(vte::Format::Text)
+                    .map(|t| t.to_string())
+                    .unwrap_or_default();
+                Some(json!({ "ok": true, "result": text }))
+            }
+            "debug-errors" => {
+                Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") }))
+            }
             other => err(format!("unknown command {other}")),
         }
     }
@@ -224,7 +302,12 @@ impl App {
     }
 
     pub(crate) fn stage_gc(&self) {
-        let open_keys: Vec<String> = self.tabs.borrow().iter().filter_map(|t| t.record.borrow().media.clone()).collect();
+        let open_keys: Vec<String> = self
+            .tabs
+            .borrow()
+            .iter()
+            .filter_map(|t| t.record.borrow().media.clone())
+            .collect();
         let result = stage::gc(&self.limits(), &open_keys);
         self.stage_total.set(result.total);
         let usage = Value::String(self.usage_text());
@@ -249,7 +332,9 @@ impl App {
             let r = tab.record.borrow();
             (r.media.clone(), r.session_id.clone())
         };
-        let (Some(key), Some(session)) = (key, session) else { return };
+        let (Some(key), Some(session)) = (key, session) else {
+            return;
+        };
         let pair = (key.clone(), session.clone());
         if tab.linked.borrow().as_ref() != Some(&pair) {
             stage::note_session(&key, &session);
@@ -267,7 +352,9 @@ impl App {
     }
 
     pub(crate) fn cancel_restart(&self) -> bool {
-        let Some(from) = self.restart_from.borrow_mut().take() else { return false };
+        let Some(from) = self.restart_from.borrow_mut().take() else {
+            return false;
+        };
         if let Some(tab) = self.tab_by_uid(&from) {
             tab.record.borrow_mut().pending_note = None;
         }
@@ -276,26 +363,35 @@ impl App {
     }
 
     pub(crate) fn try_restart(&self) {
-        let Some(from) = self.restart_from.borrow().clone() else { return };
+        let Some(from) = self.restart_from.borrow().clone() else {
+            return;
+        };
         let busy = self.busy_tabs(&from);
         if !busy.is_empty() {
             self.restart_banner.set_title(&format!(
                 "codey restarts on the new build as soon as {} {} idle: {}",
-                if busy.len() == 1 { "this tab" } else { "these tabs" },
+                if busy.len() == 1 {
+                    "this tab"
+                } else {
+                    "these tabs"
+                },
                 if busy.len() == 1 { "is" } else { "are" },
                 busy.join(", ")
             ));
             self.restart_banner.set_revealed(true);
             return;
         }
-        self.restart_banner.set_title("Restarting codey on the new build…");
+        self.restart_banner
+            .set_title("Restarting codey on the new build…");
         self.restart_banner.set_button_label(None);
         self.restart_banner.set_revealed(true);
         self.restart_from.borrow_mut().take();
         self.save_if_changed();
         crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
         let window = self.window.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || window.close());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            window.close()
+        });
     }
 
     pub(crate) fn cancel_asks(&self, uid: &str) {
@@ -308,14 +404,22 @@ impl App {
             .collect();
         for id in ids {
             if let Some(a) = self.pending_asks.borrow_mut().remove(&id) {
-                reply_later(a.conn, json!({ "ok": false, "error": "the codey tab was closed before the user answered" }));
+                reply_later(
+                    a.conn,
+                    json!({ "ok": false, "error": "the codey tab was closed before the user answered" }),
+                );
             }
         }
     }
 
     fn ensure_store<'a>(&self, tab: &'a Rc<Tab>) -> std::cell::RefMut<'a, Store> {
         if tab.store.borrow().is_none() {
-            let key = tab.record.borrow().media.clone().unwrap_or_else(stage::new_key);
+            let key = tab
+                .record
+                .borrow()
+                .media
+                .clone()
+                .unwrap_or_else(stage::new_key);
             tab.record.borrow_mut().media = Some(key.clone());
             *tab.store.borrow_mut() = Some(Store::open(&key));
             self.save_if_changed();
@@ -324,7 +428,9 @@ impl App {
     }
 
     pub(crate) fn load_store(&self, tab: &Rc<Tab>) {
-        let Some(key) = tab.record.borrow().media.clone() else { return };
+        let Some(key) = tab.record.borrow().media.clone() else {
+            return;
+        };
         let store = Store::open(&key);
         let live: Vec<Entry> = store.entries.iter().filter(|e| e.live).cloned().collect();
         *tab.store.borrow_mut() = Some(store);
@@ -335,7 +441,10 @@ impl App {
 
     fn monitor(&self, tab: &Rc<Tab>, entry: &Entry) {
         let file = gio::File::for_path(Path::new(entry.source.as_deref().unwrap_or(&entry.file)));
-        let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, None::<&gio::Cancellable>) else {
+        let Ok(monitor) = file.monitor_file(
+            gio::FileMonitorFlags::WATCH_MOVES,
+            None::<&gio::Cancellable>,
+        ) else {
             return;
         };
         let weak_tab = Rc::downgrade(tab);
@@ -344,7 +453,9 @@ impl App {
         monitor.connect_changed(move |_, _, _, event| {
             if matches!(
                 event,
-                gio::FileMonitorEvent::Deleted | gio::FileMonitorEvent::AttributeChanged | gio::FileMonitorEvent::PreUnmount
+                gio::FileMonitorEvent::Deleted
+                    | gio::FileMonitorEvent::AttributeChanged
+                    | gio::FileMonitorEvent::PreUnmount
             ) || pending.get()
             {
                 return;
@@ -354,7 +465,9 @@ impl App {
             let pending = pending.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
                 pending.set(false);
-                let Some(tab) = weak_tab.upgrade() else { return };
+                let Some(tab) = weak_tab.upgrade() else {
+                    return;
+                };
                 let bumped = tab.store.borrow_mut().as_mut().and_then(|s| s.bump(id));
                 if let Some(e) = bumped {
                     tab_js(&tab, &format!("codey.update({})", e.to_js()));
@@ -373,7 +486,9 @@ impl App {
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         ucm.connect_script_message_received(Some("codey"), move |_, value| {
-            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else {
+                return;
+            };
             let msg: Value = serde_json::from_str(&value.to_str()).unwrap_or_default();
             app.on_stage_message(&tab, &msg);
         });
@@ -419,8 +534,14 @@ impl App {
         match kind {
             "ready" => {
                 tab.web_ready.set(true);
-                run_js(tab, &format!("codey.token = {}", Value::String(tab.web_token.clone())));
-                run_js(tab, &format!("codey.usage({})", Value::String(self.usage_text())));
+                run_js(
+                    tab,
+                    &format!("codey.token = {}", Value::String(tab.web_token.clone())),
+                );
+                run_js(
+                    tab,
+                    &format!("codey.usage({})", Value::String(self.usage_text())),
+                );
                 let entries: Vec<Value> = tab
                     .store
                     .borrow()
@@ -429,7 +550,10 @@ impl App {
                     .unwrap_or_default();
                 let queued: Vec<String> = tab.js_queue.borrow_mut().drain(..).collect();
                 run_js(tab, &format!("codey.reset({})", Value::Array(entries)));
-                for q in queued.into_iter().filter(|q| !q.starts_with("codey.add(") && !q.starts_with("codey.update(")) {
+                for q in queued
+                    .into_iter()
+                    .filter(|q| !q.starts_with("codey.add(") && !q.starts_with("codey.update("))
+                {
                     run_js(tab, &q);
                 }
             }
@@ -437,11 +561,15 @@ impl App {
                 let id = msg["id"].as_u64().unwrap_or_default();
                 let region: Option<Region> = serde_json::from_value(msg["region"].clone()).ok();
                 let text = msg["text"].as_str().unwrap_or_default().to_string();
-                let entry = tab
-                    .store
-                    .borrow_mut()
-                    .as_mut()
-                    .and_then(|s| s.set_note(id, Note { region: region.clone(), text: text.clone() }));
+                let entry = tab.store.borrow_mut().as_mut().and_then(|s| {
+                    s.set_note(
+                        id,
+                        Note {
+                            region: region.clone(),
+                            text: text.clone(),
+                        },
+                    )
+                });
                 let Some(entry) = entry else { return };
                 let place = region
                     .map(|r| format!(" (region x {}, y {}, {}×{} px)", r.x, r.y, r.w, r.h))
@@ -471,7 +599,10 @@ impl App {
                 let index = msg["index"].as_u64().unwrap_or_default() as usize;
                 if let Some(a) = self.pending_asks.borrow_mut().remove(&id) {
                     let label = a.labels.get(index).cloned().unwrap_or_default();
-                    reply_later(a.conn, json!({ "ok": true, "index": index, "label": label }));
+                    reply_later(
+                        a.conn,
+                        json!({ "ok": true, "index": index, "label": label }),
+                    );
                 }
             }
             _ => {}
@@ -483,8 +614,16 @@ impl App {
         if waiting == 0 {
             return;
         }
-        if !tab.running.get() || tab.was_busy.get() || tab.record.borrow().session_id.is_none() || tab.prompt_dirty.get() {
-            let why = if tab.prompt_dirty.get() { "prompt" } else { "busy" };
+        if !tab.running.get()
+            || tab.was_busy.get()
+            || tab.record.borrow().session_id.is_none()
+            || tab.prompt_dirty.get()
+        {
+            let why = if tab.prompt_dirty.get() {
+                "prompt"
+            } else {
+                "busy"
+            };
             tab_js(tab, &format!("codey.queued({waiting}, '{why}')"));
             return;
         }
@@ -505,7 +644,18 @@ impl App {
         tab.term.feed_child(b"\x1b[201~");
         if submit {
             let term = tab.term.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || term.feed_child(b"\r"));
+            glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                term.feed_child(b"\r")
+            });
+            let weak_tab = Rc::downgrade(tab);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(2000), move || {
+                if let Some(tab) = weak_tab.upgrade()
+                    && tab.hooks_seen.get()
+                    && !tab.was_busy.get()
+                {
+                    tab.term.feed_child(b"\r");
+                }
+            });
             tab.prompt_dirty.set(false);
         } else {
             tab.prompt_dirty.set(true);
@@ -527,7 +677,11 @@ impl App {
         if !web.is_visible() {
             web.set_visible(true);
             let width = tab.paned.width();
-            tab.paned.set_position(if width > 0 { (width as f64 * 0.45) as i32 } else { 560 });
+            tab.paned.set_position(if width > 0 {
+                (width as f64 * 0.45) as i32
+            } else {
+                560
+            });
         }
         self.sync_pane_button();
     }

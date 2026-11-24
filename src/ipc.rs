@@ -5,15 +5,24 @@ use std::path::PathBuf;
 
 pub fn socket_path() -> PathBuf {
     let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(dir).join("codey.sock")
+    let name = match std::env::var("CODEY_APP_ID") {
+        Ok(id) => format!("codey-{}.sock", id.replace(['/', ' '], "_")),
+        Err(_) => "codey.sock".into(),
+    };
+    PathBuf::from(dir).join(name)
 }
 
 fn client_socket() -> PathBuf {
-    std::env::var("CODEY_SOCKET").map(PathBuf::from).unwrap_or_else(|_| socket_path())
+    std::env::var("CODEY_SOCKET")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(socket_path)
 }
 
 pub fn tab() -> Result<String, String> {
-    std::env::var("CODEY_TAB").map_err(|_| "CODEY_TAB is not set: run this inside a codey tab".to_string())
+    std::env::var("CODEY_TAB")
+        .map_err(|_| "CODEY_TAB is not set: run this inside a codey tab".to_string())
 }
 
 pub fn connect() -> Result<UnixStream, String> {
@@ -28,15 +37,23 @@ pub fn request_on(mut stream: UnixStream, mut req: Value) -> Result<Value, Strin
     req["tab"] = Value::String(tab()?);
     let mut line = req.to_string();
     line.push('\n');
-    stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|e| e.to_string())?;
     let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply).map_err(|e| e.to_string())?;
-    let reply: Value = serde_json::from_str(&reply)
-        .map_err(|_| "no answer: the question was cancelled or codey closed the connection".to_string())?;
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|e| e.to_string())?;
+    let reply: Value = serde_json::from_str(&reply).map_err(|_| {
+        "no answer: the question was cancelled or codey closed the connection".to_string()
+    })?;
     if reply["ok"].as_bool() == Some(true) {
         Ok(reply)
     } else {
-        Err(reply["error"].as_str().unwrap_or("unknown error").to_string())
+        Err(reply["error"]
+            .as_str()
+            .unwrap_or("unknown error")
+            .to_string())
     }
 }
 
@@ -60,6 +77,33 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)]) -> Valu
 
 fn usage() -> String {
     "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+}
+
+pub fn hook(event: &str) {
+    let mut input = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+    let data: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
+    let Ok(stream) = connect() else { return };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = request_on(
+        stream,
+        json!({ "cmd": "hook", "event": event, "data": data }),
+    );
+}
+
+pub fn request_tabless(req: Value) -> Result<Value, String> {
+    let mut stream = connect()?;
+    let mut line = req.to_string();
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&reply).map_err(|e| e.to_string())
 }
 
 pub fn cli(args: &[String]) -> Result<String, String> {
@@ -101,13 +145,24 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             let note = args.get(1).cloned().unwrap_or_default();
             let reply = request(json!({ "cmd": "restart", "note": note }))?;
             if note == "cancel" {
-                return Ok(if reply["cancelled"].as_bool() == Some(true) { "restart cancelled".into() } else { "no restart was waiting".into() });
+                return Ok(if reply["cancelled"].as_bool() == Some(true) {
+                    "restart cancelled".into()
+                } else {
+                    "no restart was waiting".into()
+                });
             }
-            let busy: Vec<&str> = reply["busy"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+            let busy: Vec<&str> = reply["busy"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
             Ok(if busy.is_empty() {
-                "codey is restarting; this tab's session resumes and gets a note when it's idle".into()
+                "codey is restarting; this tab's session resumes and gets a note when it's idle"
+                    .into()
             } else {
-                format!("restart waits until these tabs are idle: {}. It happens by itself then; `codey restart cancel` drops it.", busy.join(", "))
+                format!(
+                    "restart waits until these tabs are idle: {}. It happens by itself then; `codey restart cancel` drops it.",
+                    busy.join(", ")
+                )
             })
         }
         "debug" => {
@@ -115,10 +170,17 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             let req = match what {
                 "js" => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
                 "errors" => json!({ "cmd": "debug-errors" }),
-                _ => return Err("usage: codey debug js <expression> | codey debug errors".into()),
+                "screen" => json!({ "cmd": "debug-screen" }),
+                _ => return Err(
+                    "usage: codey debug js <expression> | codey debug errors | codey debug screen"
+                        .into(),
+                ),
             };
             let reply = request(req)?;
-            Ok(reply["result"].as_str().map(str::to_string).unwrap_or_else(|| reply["result"].to_string()))
+            Ok(reply["result"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| reply["result"].to_string()))
         }
         _ => Err(usage()),
     }

@@ -11,7 +11,19 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 - A session that is already running somewhere else (another terminal) is never resumed a second time: its tab shows a note instead, and Ctrl+Shift+R starts it once you've closed the other one. `codey --session` refuses such sessions too.
 - Claude runs through an interactive `$SHELL -ic`, so PATH (nvm) and the rest of your shell setup apply even when codey starts from the desktop. Claude Code session variables inherited by codey itself are dropped.
 
-Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files (internal, not a documented API).
+## How codey follows Claude Code
+
+codey starts every `claude` with `--settings` holding hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification`, `SessionEnd`) that run `codey hook <event>`. They are added to your own hooks, not instead of them. The hooks are the main source: session id (follows `/clear` and `/resume`), the folder the session started in, the transcript path, and busy / idle / waiting-for-you. A tab waiting on a permission prompt counts as busy, so notes never answer a prompt and restart waits for it. Notes are pasted, Enter follows 500 ms later, and Enter is repeated once if no `UserPromptSubmit` arrived.
+
+Undocumented internals are only used to fill gaps:
+
+| Internal | Used for |
+|---|---|
+| `~/.claude/sessions/<pid>.json` | your `/rename` names as tab titles; the "already running in another terminal" guard; status of sessions outside codey; fallback if hooks stop arriving |
+| `~/.claude/projects/*/<id>.jsonl` | folder and title for sessions reopened by id from the menu; the recent list |
+| `CLAUDECODE`, `CLAUDE_CODE_*` env vars | removed so sessions started from inside a Claude session save their transcripts |
+
+**Self-checks:** at startup codey checks these internals (fields, formats, the `claude` version), and while running it checks that hooks arrive and agree with the sessions files. Problems show as a banner in the window (Details lists them), as a warning in the GNOME menu, and in `codey doctor`, which works with or without a running codey.
 
 ## Restarting on a new build
 
@@ -31,7 +43,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - **Ask:** Claude shows options (with images) and waits; your click is its answer.
 - The pane opens by itself when something is shown; the header button or Ctrl+Shift+P hides and shows it, and that's remembered per tab.
 - Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
-- `CODEY_DEBUG=1` logs every message the stage page sends. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`), and `codey debug errors` lists script errors the page reported.
+- `CODEY_DEBUG=1` logs every message the stage page sends and every hook event. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`), `codey debug errors` lists script errors the page reported, and `codey debug screen` prints the tab's terminal text.
 - While Claude waits on an `ask`, a banner keeps the question one click away whatever entry you look at. Cancelling the call on Claude's side removes the question. The MCP server handles calls concurrently, so a pending `ask` never blocks `show`.
 
 ## Keys
@@ -66,6 +78,10 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 ```
 
 `claude_args` are used for new tabs; restored tabs reuse the flags their session was started with.
+
+## Development
+
+`CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey.
 
 ## Build
 
