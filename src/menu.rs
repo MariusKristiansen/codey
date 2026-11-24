@@ -14,9 +14,18 @@ const CSS: &str = "
 .codey-menu-heading { margin: 12px 6px 6px 6px; }
 .codey-menu-empty { margin: 18px; }
 .codey-slide { background-color: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.15); box-shadow: -8px 0 24px alpha(black, 0.35); }
-.codey-tabs tab { min-width: 190px; border: 1px solid alpha(currentColor, 0.16); border-radius: 7px; margin: 0 2px; }
-.codey-tabs tab:selected { background-color: alpha(currentColor, 0.10); border-color: alpha(currentColor, 0.28); }
-.codey-tabs tabbox { padding: 0 6px; }
+headerbar.codey-header { box-shadow: none; padding-bottom: 0; margin: 0; min-height: 40px; }
+.top-bar > windowhandle > box { padding: 0; margin: 0; }
+headerbar.codey-header > windowhandle > box { padding-bottom: 0; }
+.codey-tabs { background: none; box-shadow: none; padding: 0; margin: 0; }
+.codey-tabs > revealer > box { padding: 0; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
+headerbar.codey-header > windowhandle { padding-bottom: 0; }
+headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
+.codey-tabs tabbox { padding: 0 6px; min-height: 0; }
+.codey-tabs tabbox > separator { opacity: 0; }
+.codey-tabs tab { min-width: 190px; min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
+.codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
+.codey-tabs tab:selected { background-color: #282c34; border-color: alpha(currentColor, 0.22); }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 ";

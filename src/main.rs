@@ -737,6 +737,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .build();
 
     let header = adw::HeaderBar::new();
+    header.add_css_class("codey-header");
     let quiet_button = gtk::ToggleButton::builder()
         .icon_name("notifications-disabled-symbolic")
         .tooltip_text(float::quiet_hint(false))
@@ -744,6 +745,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     header.pack_end(&quiet_button);
     tab_bar.set_hexpand(true);
     tab_bar.add_css_class("codey-tabs");
+    tab_bar.set_valign(gtk::Align::Fill);
     header.set_title_widget(Some(&tab_bar));
     let tab_list = menu::tab_list(&view);
     tab_bar.set_end_action_widget(Some(&tab_list));
