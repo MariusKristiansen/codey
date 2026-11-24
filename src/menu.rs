@@ -26,7 +26,7 @@ headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
 .codey-tabs tab { min-width: 190px; min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
 .codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
-.codey-tabs tab:selected { background-color: #282c34; border-color: alpha(currentColor, 0.22); }
+.codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected { opacity: 1; background-color: #282c34; border-color: alpha(currentColor, 0.22); }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 ";
