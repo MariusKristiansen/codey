@@ -64,6 +64,7 @@ struct App {
     pane_button: gtk::ToggleButton,
     syncing_button: Cell<bool>,
     stage_total: Cell<u64>,
+    restart_from: RefCell<Option<String>>,
 }
 
 fn shell() -> String {
@@ -356,6 +357,7 @@ impl App {
             }
         }
         self.save_if_changed();
+        self.try_restart();
     }
 
     fn open_session(self: &Rc<Self>, session_id: &str) -> Result<(), String> {
@@ -490,6 +492,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         pane_button: pane_button.clone(),
         syncing_button: Cell::new(false),
         stage_total: Cell::new(0),
+        restart_from: RefCell::new(None),
     });
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {

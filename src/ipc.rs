@@ -59,7 +59,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)]) -> Valu
 }
 
 fn usage() -> String {
-    "usage:\n  codey restart [note]\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
 }
 
 pub fn cli(args: &[String]) -> Result<String, String> {
@@ -99,8 +99,16 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         }
         "restart" => {
             let note = args.get(1).cloned().unwrap_or_default();
-            request(json!({ "cmd": "restart", "note": note }))?;
-            Ok("codey is restarting; this tab's session resumes and gets a note when it's idle".into())
+            let reply = request(json!({ "cmd": "restart", "note": note }))?;
+            if note == "cancel" {
+                return Ok(if reply["cancelled"].as_bool() == Some(true) { "restart cancelled".into() } else { "no restart was waiting".into() });
+            }
+            let busy: Vec<&str> = reply["busy"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+            Ok(if busy.is_empty() {
+                "codey is restarting; this tab's session resumes and gets a note when it's idle".into()
+            } else {
+                format!("restart waits until these tabs are idle: {}. It happens by itself then; `codey restart cancel` drops it.", busy.join(", "))
+            })
         }
         "debug" => {
             let what = args.get(1).map(String::as_str).unwrap_or_default();

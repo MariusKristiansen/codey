@@ -186,17 +186,21 @@ impl App {
                 None
             }
             "restart" => {
+                if req["note"].as_str() == Some("cancel") {
+                    let had = self.restart_from.borrow_mut().take().is_some();
+                    tab.record.borrow_mut().pending_note = None;
+                    return Some(json!({ "ok": true, "busy": [], "cancelled": had }));
+                }
                 let note = req["note"]
                     .as_str()
                     .filter(|n| !n.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| "[codey] codey restarted on the new build; carry on where you left off.".into());
                 tab.record.borrow_mut().pending_note = Some(note);
-                self.save_if_changed();
-                crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
-                let window = self.window.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || window.close());
-                Some(json!({ "ok": true }))
+                *self.restart_from.borrow_mut() = Some(tab.uid.clone());
+                let busy = self.busy_tabs(&tab.uid);
+                self.try_restart();
+                Some(json!({ "ok": true, "busy": busy }))
             }
             "debug-errors" => Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") })),
             other => err(format!("unknown command {other}")),
@@ -252,6 +256,27 @@ impl App {
             stage::note_session(&key, &session);
             *tab.linked.borrow_mut() = Some(pair);
         }
+    }
+
+    fn busy_tabs(&self, except: &str) -> Vec<String> {
+        self.tabs
+            .borrow()
+            .iter()
+            .filter(|t| t.uid != except && t.running.get() && t.was_busy.get())
+            .map(|t| t.page.title().to_string())
+            .collect()
+    }
+
+    pub(crate) fn try_restart(&self) {
+        let Some(from) = self.restart_from.borrow().clone() else { return };
+        if !self.busy_tabs(&from).is_empty() {
+            return;
+        }
+        self.restart_from.borrow_mut().take();
+        self.save_if_changed();
+        crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
+        let window = self.window.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || window.close());
     }
 
     pub(crate) fn cancel_asks(&self, uid: &str) {

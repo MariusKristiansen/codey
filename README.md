@@ -15,7 +15,7 @@ Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files 
 
 ## Restarting on a new build
 
-`codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked gets a note typed into its prompt once Claude is idle and the prompt is empty (default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself.
+`codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), waits until every other tab's Claude is idle (it reports which tabs are busy; `codey restart cancel` drops a waiting restart), then saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked gets a note typed into its prompt once Claude is idle and the prompt is empty (default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself.
 
 ## The stage
 
