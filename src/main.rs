@@ -742,6 +742,28 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     });
     let sessions_button = menu::build(&app);
     header.pack_start(&sessions_button);
+    let grip = gtk::Box::builder()
+        .width_request(56)
+        .height_request(22)
+        .valign(gtk::Align::Center)
+        .margin_start(6)
+        .margin_end(4)
+        .tooltip_text("Drag here to move the window")
+        .build();
+    grip.add_css_class("codey-grip");
+    grip.set_cursor_from_name(Some("grab"));
+    header.pack_start(&grip);
+    let css = gtk::CssProvider::new();
+    css.load_from_string(
+        ".codey-grip { border-radius: 6px; background-color: alpha(currentColor, 0.04); \
+         background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); \
+         background-size: 6px 6px; background-position: center; }",
+    );
+    gtk::style_context_add_provider_for_display(
+        &gtk::prelude::WidgetExt::display(&window),
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
     let sessions_action = gio::SimpleAction::new("sessions-menu", None);
     let sb = sessions_button.clone();
     sessions_action.connect_activate(move |_, _| sb.popup());
