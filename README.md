@@ -44,3 +44,16 @@ Needs `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev`.
 cargo install --path .
 cp codey.desktop ~/.local/share/applications/
 ```
+
+## GNOME Shell extension
+
+`gnome-extension/` is a top-bar menu (`codey@rlunder`, GNOME 50): open tabs with a "working…" mark, recent sessions (newest first, titled by `/rename` name or Claude's own title, marked "open elsewhere" if running outside codey), New session, Show codey. The panel icon shows how many sessions are working. It shells out to `codey --list-json`, `codey --session <id>` and `codey --new`, so all logic lives in codey.
+
+Install once, then log in again (Wayland only scans for new extensions at login):
+
+```
+ln -s ~/repos-private/codey/gnome-extension ~/.local/share/gnome-shell/extensions/codey@rlunder
+gnome-extensions enable codey@rlunder
+```
+
+After that, `gnome-extension/tools/deploy.sh` hot-reloads changes to `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.

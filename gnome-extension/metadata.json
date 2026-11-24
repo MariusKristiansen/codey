@@ -1,0 +1,7 @@
+{
+  "uuid": "codey@rlunder",
+  "name": "codey",
+  "description": "Top-bar menu for codey: open tabs, recent Claude Code sessions, new session.",
+  "shell-version": ["50"],
+  "version": 1
+}
