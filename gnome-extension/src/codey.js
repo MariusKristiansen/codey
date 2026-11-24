@@ -59,6 +59,23 @@ function run(args) {
     });
 }
 
+function focusElsewhere(pids, title) {
+    const win = global.get_window_actors()
+        .map(a => a.meta_window)
+        .find(w => pids.includes(w.get_pid()));
+    if (win)
+        Main.activateWindow(win);
+    else
+        Main.notify('codey', `"${title}" is running in another terminal (claude pid ${pids[0]}). Close it there to open it in codey.`);
+}
+
+function openSession(sessionId, pids, title) {
+    if (pids)
+        focusElsewhere(pids, title);
+    else
+        run(sessionId ? ['--session', sessionId] : []);
+}
+
 function ago(seconds) {
     const d = Math.max(0, Date.now() / 1000 - seconds);
     if (d < 60)
@@ -153,8 +170,10 @@ class Indicator extends PanelMenu.Button {
         if (data.open.length) {
             this._section(data.codey_running ? 'Open tabs' : 'Tabs (reopen with codey)');
             for (const tab of data.open) {
-                const item = new SessionItem(tab.title, folder(tab.cwd), tab.status === 'busy');
-                item.connect('activate', () => run(tab.session_id ? ['--session', tab.session_id] : []));
+                const detail = [folder(tab.cwd), tab.elsewhere_pids ? 'open in another terminal' : '']
+                    .filter(Boolean).join(' · ');
+                const item = new SessionItem(tab.title, detail, tab.status === 'busy');
+                item.connect('activate', () => openSession(tab.session_id, tab.elsewhere_pids, tab.title));
                 this.menu.addMenuItem(item);
             }
         }
@@ -162,11 +181,11 @@ class Indicator extends PanelMenu.Button {
         if (data.recent.length) {
             this._section('Recent sessions');
             for (const s of data.recent) {
-                const elsewhere = data.elsewhere.includes(s.session_id);
-                const detail = [folder(s.cwd), ago(s.modified), elsewhere ? 'open elsewhere' : '']
+                const title = s.title ?? 'untitled';
+                const detail = [folder(s.cwd), ago(s.modified), s.elsewhere_pids ? 'open in another terminal' : '']
                     .filter(Boolean).join(' · ');
-                const item = new SessionItem(s.title ?? 'untitled', detail, false);
-                item.connect('activate', () => run(['--session', s.session_id]));
+                const item = new SessionItem(title, detail, false);
+                item.connect('activate', () => openSession(s.session_id, s.elsewhere_pids, title));
                 this.menu.addMenuItem(item);
             }
         }

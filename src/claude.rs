@@ -64,6 +64,28 @@ pub fn is_descendant(mut pid: i32, ancestor: i32) -> bool {
     false
 }
 
+fn ancestors(pid: i32) -> Vec<i32> {
+    let mut out = vec![pid];
+    let mut cur = pid;
+    while let Some(p) = parent_of(cur).filter(|p| *p > 1 && out.len() < 64) {
+        out.push(p);
+        cur = p;
+    }
+    out
+}
+
+fn comm(pid: i32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string()
+}
+
+pub fn running_elsewhere(sessions: &HashMap<i32, LiveSession>, session_id: &str) -> Option<Vec<i32>> {
+    sessions
+        .values()
+        .filter(|s| s.session_id == session_id)
+        .map(|s| ancestors(s.pid))
+        .find(|chain| !chain.iter().any(|p| comm(*p) == "codey"))
+}
+
 fn is_uuid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
     parts.len() == 5

@@ -76,6 +76,22 @@ impl App {
 
     fn spawn(&self, tab: &Rc<Tab>) {
         let record = tab.record.borrow().clone();
+        if let Some(pids) = record
+            .session_id
+            .as_deref()
+            .and_then(|id| claude::running_elsewhere(&claude::live_sessions(), id))
+        {
+            tab.running.set(false);
+            tab.term.feed(
+                format!(
+                    "\x1b[2m[this session is already running in another terminal (claude pid {}). Close it there, then press Ctrl+Shift+R]\x1b[0m\r\n",
+                    pids[0]
+                )
+                .as_bytes(),
+            );
+            tab.page.set_indicator_icon(Some(&gio::ThemedIcon::new("dialog-warning-symbolic")));
+            return;
+        }
         let mut cmd = vec!["exec".to_string(), "claude".to_string()];
         cmd.extend(record.args.iter().cloned());
         if let Some(id) = record.session_id.as_deref().filter(|id| claude::has_transcript(id)) {
@@ -251,7 +267,7 @@ impl App {
         self.save_if_changed();
     }
 
-    fn open_session(self: &Rc<Self>, session_id: &str) {
+    fn open_session(self: &Rc<Self>, session_id: &str) -> Result<(), String> {
         let existing = self
             .tabs
             .borrow()
@@ -261,6 +277,12 @@ impl App {
         match existing {
             Some(t) => self.view.set_selected_page(&t.page),
             None => {
+                if let Some(pids) = claude::running_elsewhere(&claude::live_sessions(), session_id) {
+                    return Err(format!(
+                        "session {session_id} is already running in another terminal (claude pid {}); close it there first",
+                        pids[0]
+                    ));
+                }
                 let info = claude::transcript(session_id);
                 let record = TabRecord {
                     cwd: info.as_ref().and_then(|i| i.cwd.clone()).unwrap_or_else(state::home_dir),
@@ -272,6 +294,7 @@ impl App {
             }
         }
         self.window.present();
+        Ok(())
     }
 
     fn new_session(self: &Rc<Self>, cwd: String) {
@@ -473,14 +496,21 @@ struct OpenTab {
     title: String,
     cwd: String,
     status: String,
+    elsewhere_pids: Option<Vec<i32>>,
+}
+
+#[derive(serde::Serialize)]
+struct Recent {
+    #[serde(flatten)]
+    transcript: claude::Transcript,
+    elsewhere_pids: Option<Vec<i32>>,
 }
 
 #[derive(serde::Serialize)]
 struct Listing {
     codey_running: bool,
     open: Vec<OpenTab>,
-    recent: Vec<claude::Transcript>,
-    elsewhere: Vec<String>,
+    recent: Vec<Recent>,
 }
 
 fn codey_running() -> bool {
@@ -496,7 +526,9 @@ fn codey_running() -> bool {
 
 fn print_listing() {
     let saved = state::load();
-    let live: Vec<claude::LiveSession> = claude::live_sessions().into_values().collect();
+    let sessions = claude::live_sessions();
+    let live: Vec<&claude::LiveSession> = sessions.values().collect();
+    let elsewhere = |id: Option<&String>| id.and_then(|id| claude::running_elsewhere(&sessions, id));
     let open: Vec<OpenTab> = saved
         .tabs
         .iter()
@@ -510,6 +542,7 @@ fn print_listing() {
                     .unwrap_or_else(|| "claude".into()),
                 cwd: r.cwd.clone(),
                 status: l.map(|l| if l.busy() { "busy" } else { "idle" }).unwrap_or("stopped").into(),
+                elsewhere_pids: elsewhere(r.session_id.as_ref()),
             }
         })
         .collect();
@@ -518,20 +551,16 @@ fn print_listing() {
         .into_iter()
         .filter(|t| !open_ids.contains(&&t.session_id))
         .take(12)
+        .map(|t| Recent { elsewhere_pids: elsewhere(Some(&t.session_id)), transcript: t })
         .collect();
-    let elsewhere = live
-        .iter()
-        .map(|l| l.session_id.clone())
-        .filter(|id| !open_ids.contains(&id))
-        .collect();
-    let listing = Listing { codey_running: codey_running(), open, recent, elsewhere };
+    let listing = Listing { codey_running: codey_running(), open, recent };
     println!("{}", serde_json::to_string(&listing).unwrap_or_default());
 }
 
-fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) {
+fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--session") => match args.get(1) {
-            Some(id) => app.open_session(id),
+            Some(id) => return app.open_session(id),
             None => app.window.present(),
         },
         Some("--new") => {
@@ -540,6 +569,7 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) {
         }
         _ => app.window.present(),
     }
+    Ok(())
 }
 
 fn usage() {
@@ -575,17 +605,21 @@ fn main() -> glib::ExitCode {
             .collect();
         let cwd = cmdline.cwd().map(|p| p.to_string_lossy().into_owned());
         let existing = holder.borrow().clone();
-        match existing {
+        let result = match existing {
             Some(app) if !app.quitting.get() => handle_args(&app, &args, cwd),
             _ => {
                 let app = build(gapp);
-                if !args.is_empty() {
-                    handle_args(&app, &args, cwd);
-                }
-                *holder.borrow_mut() = Some(app);
+                *holder.borrow_mut() = Some(app.clone());
+                if args.is_empty() { Ok(()) } else { handle_args(&app, &args, cwd) }
+            }
+        };
+        match result {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(msg) => {
+                cmdline.printerr_literal(&format!("codey: {msg}\n"));
+                glib::ExitCode::FAILURE
             }
         }
-        glib::ExitCode::SUCCESS
     });
     gapp.run()
 }

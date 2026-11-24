@@ -8,6 +8,7 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 - Tab titles are session names. A spinner shows while Claude works; a tab that finishes while you look elsewhere is marked for attention.
 - `/clear` and `/resume` are followed: the tab keeps whatever session it shows.
 - Shutdown-safe: saving stops when logind announces a shutdown (`PrepareForShutdown`), and tabs are never dropped while systemd is stopping.
+- A session that is already running somewhere else (another terminal) is never resumed a second time: its tab shows a note instead, and Ctrl+Shift+R starts it once you've closed the other one. `codey --session` refuses such sessions too.
 - Claude runs through an interactive `$SHELL -ic`, so PATH (nvm) and the rest of your shell setup apply even when codey starts from the desktop. Claude Code session variables inherited by codey itself are dropped.
 
 Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files (internal, not a documented API).
@@ -47,7 +48,7 @@ cp codey.desktop ~/.local/share/applications/
 
 ## GNOME Shell extension
 
-`gnome-extension/` is a top-bar menu (`codey@rlunder`, GNOME 50): open tabs with a "working…" mark, recent sessions (newest first, titled by `/rename` name or Claude's own title, marked "open elsewhere" if running outside codey), New session, Show codey. The panel icon shows how many sessions are working. It shells out to `codey --list-json`, `codey --session <id>` and `codey --new`, so all logic lives in codey.
+`gnome-extension/` is a top-bar menu (`codey@rlunder`, GNOME 50): open tabs with a "working…" mark, recent sessions (newest first, titled by `/rename` name or Claude's own title, marked "open in another terminal" if running outside codey; clicking those switches to that window instead of opening a second copy), New session, Show codey. The panel icon shows how many sessions are working. It shells out to `codey --list-json`, `codey --session <id>` and `codey --new`, so all logic lives in codey.
 
 Install once, then log in again (Wayland only scans for new extensions at login):
 
