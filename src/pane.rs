@@ -595,6 +595,7 @@ impl App {
                 tab.notes.borrow_mut().push(note);
                 self.deliver_notes(tab);
             }
+            "thumb" => self.make_thumb(tab, msg),
             "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
             "error" => {
                 let text = msg["message"].as_str().unwrap_or_default().to_string();
@@ -617,6 +618,71 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn make_thumb(&self, tab: &Rc<Tab>, msg: &Value) {
+        let Some(web) = tab
+            .web
+            .borrow()
+            .clone()
+            .filter(|w| w.is_visible() && w.width() > 0)
+        else {
+            return;
+        };
+        let id = msg["id"].as_u64().unwrap_or_default();
+        let rect = ["x", "y", "w", "h"].map(|k| msg[k].as_f64().unwrap_or(0.0));
+        if rect[2] < 8.0 || rect[3] < 8.0 {
+            return;
+        }
+        let Some(target) = tab.store.borrow().as_ref().map(|s| s.thumb_path(id)) else {
+            return;
+        };
+        let view_width = web.width() as f64;
+        let weak_tab = Rc::downgrade(tab);
+        web.snapshot(
+            webkit::SnapshotRegion::Visible,
+            webkit::SnapshotOptions::NONE,
+            None::<&gio::Cancellable>,
+            move |res| {
+                let (Ok(texture), Some(tab)) = (res, weak_tab.upgrade()) else {
+                    return;
+                };
+                let raw = target.with_extension("raw.png");
+                if texture.save_to_png(&raw).is_err() {
+                    return;
+                }
+                let Ok(full) = gtk::gdk_pixbuf::Pixbuf::from_file(&raw) else {
+                    return;
+                };
+                let _ = std::fs::remove_file(&raw);
+                let scale = full.width() as f64 / view_width;
+                let x = (rect[0] * scale).max(0.0) as i32;
+                let y = (rect[1] * scale).max(0.0) as i32;
+                let w = ((rect[2] * scale) as i32).min(full.width() - x);
+                let h = ((rect[3] * scale) as i32).min(full.height() - y);
+                if w < 8 || h < 8 {
+                    return;
+                }
+                let crop = full.new_subpixbuf(x, y, w, h);
+                let tw = 240;
+                let th = ((h as f64) * tw as f64 / w as f64).round().max(1.0) as i32;
+                let Some(thumb) = crop.scale_simple(tw, th, gtk::gdk_pixbuf::InterpType::Bilinear)
+                else {
+                    return;
+                };
+                if thumb.savev(&target, "png", &[]).is_err() {
+                    return;
+                }
+                let updated = tab
+                    .store
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|s| s.set_thumb(id, &target));
+                if let Some(e) = updated {
+                    tab_js(&tab, &format!("codey.update({})", e.to_js()));
+                }
+            },
+        );
     }
 
     pub(crate) fn deliver_notes(&self, tab: &Rc<Tab>) {

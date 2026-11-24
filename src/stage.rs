@@ -36,12 +36,20 @@ pub struct Entry {
     pub expired: bool,
     #[serde(default)]
     pub oversize: bool,
+    #[serde(default)]
+    pub thumb: Option<String>,
+    #[serde(default)]
+    pub thumb_version: u64,
 }
 
 impl Entry {
     pub fn to_js(&self) -> serde_json::Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         v["url"] = serde_json::Value::String(file_url(&self.file));
+        if let Some(t) = &self.thumb {
+            v["thumb_url"] =
+                serde_json::Value::String(format!("{}?v={}", file_url(t), self.thumb_version));
+        }
         v
     }
 }
@@ -216,18 +224,45 @@ impl Store {
             created: now(),
             expired: false,
             oversize,
+            thumb: None,
+            thumb_version: 0,
         };
+        let mut entry = entry;
+        if entry.kind == "video" {
+            let target = self.thumb_path(id);
+            if video_frame(Path::new(&entry.file), &target) {
+                entry.thumb = Some(target.to_string_lossy().into_owned());
+            }
+        }
         self.entries.push(entry.clone());
         self.save();
         Ok(entry)
     }
 
     pub fn bump(&mut self, id: u64) -> Option<Entry> {
+        let thumb = self.thumb_path(id);
         let e = self.entries.iter_mut().find(|e| e.id == id)?;
         if let Some(src) = e.source.as_deref().filter(|s| *s != e.file) {
             let _ = fs::copy(src, &e.file);
         }
         e.version += 1;
+        if e.kind == "video" && video_frame(Path::new(&e.file), &thumb) {
+            e.thumb = Some(thumb.to_string_lossy().into_owned());
+            e.thumb_version = e.version;
+        }
+        let e = e.clone();
+        self.save();
+        Some(e)
+    }
+
+    pub fn thumb_path(&self, id: u64) -> PathBuf {
+        self.dir.join(format!("thumb-{id}.png"))
+    }
+
+    pub fn set_thumb(&mut self, id: u64, path: &Path) -> Option<Entry> {
+        let e = self.entries.iter_mut().find(|e| e.id == id)?;
+        e.thumb = Some(path.to_string_lossy().into_owned());
+        e.thumb_version = e.version;
         let e = e.clone();
         self.save();
         Some(e)
@@ -422,4 +457,15 @@ pub fn gc(limits: &Limits, open_keys: &[String]) -> GcResult {
         }
     }
     GcResult { total, changed }
+}
+
+fn video_frame(video: &Path, target: &Path) -> bool {
+    std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-y", "-ss", "0.5", "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf", "scale=240:-2"])
+        .arg(target)
+        .status()
+        .is_ok_and(|s| s.success())
+        && target.is_file()
 }

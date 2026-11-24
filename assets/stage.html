@@ -91,6 +91,7 @@ button { font: inherit; }
     const pv = document.createElement('div'); pv.className = 'pv';
     if (e.expired) pv.textContent = 'expired';
     else if (e.kind === 'image') { const i = document.createElement('img'); i.src = src(e); i.loading = 'lazy'; pv.appendChild(i); }
+    else if (e.thumb_url) { const i = document.createElement('img'); i.src = e.thumb_url; pv.appendChild(i); }
     else pv.textContent = e.kind;
     if (e.expired) b.style.opacity = '.55';
     const s = document.createElement('span'); s.textContent = `#${e.n} ${e.title}`;
@@ -155,7 +156,10 @@ button { font: inherit; }
       const m = document.createElement('div'); m.className = 'media';
       const el = document.createElement(e.kind === 'image' ? 'img' : 'video');
       el.src = src(e);
-      if (e.kind === 'video') { el.controls = true; el.autoplay = true; el.loop = true; el.muted = true; }
+      if (e.kind === 'video') {
+        el.controls = true; el.autoplay = true; el.loop = true; el.muted = true;
+        if (needsThumb(e)) el.addEventListener('loadeddata', () => requestThumb(e, el), { once: true });
+      }
       m.appendChild(el);
       if (e.note?.region) drawMark(m, el, e.note.region);
       stage.appendChild(m);
@@ -163,10 +167,23 @@ button { font: inherit; }
     } else {
       const f = document.createElement('iframe'); f.className = 'frame';
       f.src = src(e);
+      if (needsThumb(e)) f.addEventListener('load', () => requestThumb(e, f), { once: true });
       stage.appendChild(f);
     }
     refresh();
     strip.querySelector(`.th[data-id="${id}"]`)?.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  }
+
+  function needsThumb(e) {
+    return !e.expired && e.kind !== 'image' && e.kind !== 'video' && (!e.thumb_url || (e.live && e.thumb_version !== e.version));
+  }
+
+  function requestThumb(e, el) {
+    setTimeout(() => {
+      if (current !== e.id || mode !== 'view') return;
+      const r = el.getBoundingClientRect();
+      post({ type: 'thumb', id: e.id, x: r.left, y: r.top, w: r.width, h: r.height });
+    }, 700);
   }
 
   function natural(el) {
