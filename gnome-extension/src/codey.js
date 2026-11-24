@@ -120,7 +120,8 @@ class Indicator extends PanelMenu.Button {
     _init() {
         super._init(0.0, 'codey');
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
-        box.add_child(new St.Icon({icon_name: 'utilities-terminal-symbolic', style_class: 'system-status-icon'}));
+        const iconFile = GLib.build_filenamev([GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]), 'codey-symbolic.svg']);
+        box.add_child(new St.Icon({gicon: Gio.icon_new_for_string(iconFile), style_class: 'system-status-icon'}));
         this._count = new St.Label({text: '', y_align: Clutter.ActorAlign.CENTER, visible: false});
         box.add_child(this._count);
         this.add_child(box);

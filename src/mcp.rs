@@ -1,6 +1,11 @@
 use crate::ipc;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
+
+type InFlight = Arc<Mutex<HashMap<String, UnixStream>>>;
 
 fn user_name() -> String {
     let real = gtk::glib::real_name().to_string_lossy().into_owned();
@@ -75,7 +80,7 @@ fn tools() -> Value {
     ])
 }
 
-fn call(name: &str, args: &Value) -> Result<String, String> {
+fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<String, String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str());
     match name {
         "show" | "watch" => {
@@ -97,8 +102,15 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
                     )
                 })
                 .collect();
-            let reply = ipc::request(ipc::ask_request(question, &options))?;
-            Ok(format!("The user picked: {}", reply["label"].as_str().unwrap_or_default()))
+            let stream = ipc::connect()?;
+            if let Ok(clone) = stream.try_clone() {
+                in_flight.lock().map_err(|e| e.to_string())?.insert(key.to_string(), clone);
+            }
+            let reply = ipc::request_on(stream, ipc::ask_request(question, &options));
+            if let Ok(mut map) = in_flight.lock() {
+                map.remove(key);
+            }
+            Ok(format!("The user picked: {}", reply?["label"].as_str().unwrap_or_default()))
         }
         _ => Err(format!("unknown tool {name}")),
     }
@@ -108,38 +120,61 @@ fn respond(id: &Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+fn write(out: &Arc<Mutex<std::io::Stdout>>, reply: &Value) {
+    if let Ok(mut out) = out.lock() {
+        let _ = writeln!(out, "{reply}");
+        let _ = out.flush();
+    }
+}
+
 pub fn serve() {
     let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    let in_flight: InFlight = Arc::new(Mutex::new(HashMap::new()));
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-        let Some(id) = msg.get("id").cloned() else { continue };
-        let method = msg["method"].as_str().unwrap_or_default();
-        let reply = match method {
-            "initialize" => respond(
-                &id,
-                json!({
-                    "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-                    "capabilities": { "tools": {} },
-                    "instructions": instructions(),
-                    "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
-                }),
-            ),
-            "ping" => respond(&id, json!({})),
-            "tools/list" => respond(&id, json!({ "tools": tools() })),
-            "tools/call" => {
-                let name = msg["params"]["name"].as_str().unwrap_or_default();
-                let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
-                match call(name, &args) {
-                    Ok(text) => respond(&id, json!({ "content": [{ "type": "text", "text": text }] })),
-                    Err(e) => respond(&id, json!({ "content": [{ "type": "text", "text": e }], "isError": true })),
-                }
+        let method = msg["method"].as_str().unwrap_or_default().to_string();
+        if method == "notifications/cancelled" {
+            let key = msg["params"]["requestId"].to_string();
+            if let Some(stream) = in_flight.lock().ok().and_then(|mut m| m.remove(&key)) {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
             }
-            _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("unknown method {method}") } }),
-        };
-        if writeln!(stdout, "{reply}").is_err() || stdout.flush().is_err() {
-            break;
+            continue;
+        }
+        let Some(id) = msg.get("id").cloned() else { continue };
+        match method.as_str() {
+            "initialize" => write(
+                &out,
+                &respond(
+                    &id,
+                    json!({
+                        "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                        "capabilities": { "tools": {} },
+                        "instructions": instructions(),
+                        "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
+                    }),
+                ),
+            ),
+            "ping" => write(&out, &respond(&id, json!({}))),
+            "tools/list" => write(&out, &respond(&id, json!({ "tools": tools() }))),
+            "tools/call" => {
+                let out = out.clone();
+                let in_flight = in_flight.clone();
+                std::thread::spawn(move || {
+                    let name = msg["params"]["name"].as_str().unwrap_or_default();
+                    let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
+                    let reply = match call(name, &args, &id.to_string(), &in_flight) {
+                        Ok(text) => respond(&id, json!({ "content": [{ "type": "text", "text": text }] })),
+                        Err(e) => respond(&id, json!({ "content": [{ "type": "text", "text": e }], "isError": true })),
+                    };
+                    write(&out, &reply);
+                });
+            }
+            _ => write(
+                &out,
+                &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("unknown method {method}") } }),
+            ),
         }
     }
 }

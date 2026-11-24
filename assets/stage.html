@@ -10,7 +10,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: grid; grid-template-rows: auto auto 1fr auto auto; overflow: hidden; }
 button { font: inherit; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; }
 .bar .brand { font: 700 11px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; }
@@ -42,6 +42,9 @@ button { font: inherit; }
 .opt span { padding: 2px 4px 4px; }
 .opt:hover { border-color: var(--accent); }
 .opt.picked { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.askbar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #24324a; color: #cfe1ff; font-size: 13px; border-bottom: 1px solid var(--line); }
+.askbar[hidden] { display: none; }
+.askbar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #3a3220; color: var(--warn); font-size: 13px; border-top: 1px solid var(--line); }
 .queue[hidden] { display: none; }
 .queue span { flex: 1; }
@@ -64,6 +67,7 @@ button { font: inherit; }
   <button class="tb" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
   <button class="tb" id="cmpBtn" disabled title="Compare this image with another one">Compare</button>
 </div>
+<div class="askbar" id="askbar" hidden><span id="askText"></span><button class="tb on" id="askBack">Answer</button></div>
 <div class="stage" id="stage"><div class="empty">Nothing shown yet. Claude puts renders here with <code>codey show</code>.</div></div>
 <div class="queue" id="queue" hidden><span id="queueText"></span><button class="tb" id="sendNow">Send now</button></div>
 <div class="strip" id="strip"><span class="hint">History: everything shown in this session lands here.</span></div>
@@ -73,6 +77,8 @@ button { font: inherit; }
   const stage = $('stage'), strip = $('strip'), ttl = $('ttl'), noteBtn = $('noteBtn'), cmpBtn = $('cmpBtn');
   let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null;
 
+  window.addEventListener('error', ev => post({ type: 'error', message: `${ev.message} (${ev.filename}:${ev.lineno})` }));
+  window.addEventListener('unhandledrejection', ev => post({ type: 'error', message: `unhandled rejection: ${ev.reason}` }));
   const post = msg => window.webkit?.messageHandlers?.codey?.postMessage(JSON.stringify({ ...msg, token: window.codey?.token }));
   const byId = id => entries.find(e => e.id === id);
   const visual = e => e && (e.kind === 'image' || e.kind === 'video');
@@ -110,7 +116,14 @@ button { font: inherit; }
     refresh();
   }
 
+  function askbar() {
+    const visible = !!ask && mode !== 'ask';
+    $('askbar').hidden = !visible;
+    if (visible) $('askText').textContent = `Claude is asking: ${ask.question}`;
+  }
+
   function refresh() {
+    askbar();
     strip.querySelectorAll('.th').forEach(t => {
       const id = +t.dataset.id;
       t.classList.toggle('on', mode === 'view' && current === id);
@@ -250,6 +263,7 @@ button { font: inherit; }
         post({ type: 'answer', ask: a.id, index: i });
         ask = null;
         s.textContent = `You picked: ${o.label}`;
+        refresh();
       });
       grid.appendChild(b);
     });
@@ -274,6 +288,7 @@ button { font: inherit; }
   });
 
   $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
+  $('askBack').addEventListener('click', () => { if (ask) showAsk(ask); });
 
   window.codey = {
     usage(text) { document.querySelector('.brand').title = `The stage: Claude shows its work here. ${text}`; },
@@ -293,7 +308,12 @@ button { font: inherit; }
       if (mode === 'view' && current === e.id) show(e.id);
     },
     ask(a) { showAsk(a); },
-    askCancelled(id) { if (ask?.id === id) { ask = null; if (current !== null) show(current); else { stage.innerHTML = ''; mode = 'view'; refresh(); } } },
+    askCancelled(id) {
+      if (ask?.id !== id) return;
+      ask = null;
+      if (mode === 'ask') { if (current !== null) show(current); else { stage.innerHTML = ''; mode = 'view'; ttl.textContent = 'Nothing shown yet'; } }
+      refresh();
+    },
   };
   post({ type: 'ready' });
 })();

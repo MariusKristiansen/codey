@@ -15,6 +15,8 @@ Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files 
 
 ## The stage
 
+The app icon is `assets/icon/io.github.codey.svg` (symbolic: `io.github.codey-symbolic.svg`, also bundled in the extension); install both into `~/.local/share/icons/hicolor/{scalable,symbolic}/apps/`.
+
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.
 
 - Claude puts things there with its `show`, `watch` and `ask` tools. codey starts every session with `--mcp-config` pointing at `codey mcp`, so sessions inside codey get these tools, plus instructions telling them to use the stage, and nothing else changes for sessions elsewhere. From Bash: `codey show <file> [--title T]`, `codey watch <file>`, `codey ask <question> <option> <option> ...` (option: `label` or `label::image.png`). Tabs carry `CODEY_TAB` and `CODEY_SOCKET` in their environment.
@@ -25,7 +27,8 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - **Ask:** Claude shows options (with images) and waits; your click is its answer.
 - The pane opens by itself when something is shown; the header button or Ctrl+Shift+P hides and shows it, and that's remembered per tab.
 - Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
-- `CODEY_DEBUG=1` logs every message the stage page sends.
+- `CODEY_DEBUG=1` logs every message the stage page sends. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`), and `codey debug errors` lists script errors the page reported.
+- While Claude waits on an `ask`, a banner keeps the question one click away whatever entry you look at. Cancelling the call on Claude's side removes the question. The MCP server handles calls concurrently, so a pending `ask` never blocks `show`.
 
 ## Keys
 

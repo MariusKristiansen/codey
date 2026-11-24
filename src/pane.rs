@@ -134,7 +134,7 @@ impl App {
                             .map(|o| {
                                 (
                                     o["label"].as_str().unwrap_or("?").to_string(),
-                                    o["path"].as_str().map(str::to_string),
+                                    o["path"].as_str().filter(|p| !p.is_empty()).map(str::to_string),
                                 )
                             })
                             .collect()
@@ -153,6 +153,18 @@ impl App {
                     id,
                     PendingAsk { tab: tab.uid.clone(), conn: conn.clone(), labels: options.into_iter().map(|o| o.0).collect() },
                 );
+                let weak = Rc::downgrade(self);
+                let input = conn.input_stream();
+                glib::spawn_future_local(async move {
+                    let _ = input.read_future(vec![0u8; 1], glib::Priority::DEFAULT).await;
+                    let Some(app) = weak.upgrade() else { return };
+                    let gone = app.pending_asks.borrow_mut().remove(&id);
+                    if let Some(a) = gone
+                        && let Some(tab) = app.tab_by_uid(&a.tab)
+                    {
+                        tab_js(&tab, &format!("codey.askCancelled({id})"));
+                    }
+                });
                 self.js(&tab, &format!("codey.ask({})", json!({ "id": id, "question": question, "options": js_options })));
                 self.show_pane(&tab);
                 if self.view.selected_page().as_ref() != Some(&tab.page) {
@@ -160,6 +172,20 @@ impl App {
                 }
                 None
             }
+            "debug-js" => {
+                let web = self.ensure_web(&tab);
+                let conn = conn.clone();
+                let expr = req["expr"].as_str().unwrap_or_default().to_string();
+                web.evaluate_javascript(&format!("JSON.stringify((() => {{ try {{ return {expr}; }} catch (e) {{ return 'error: ' + e; }} }})())"), None, None, None::<&gio::Cancellable>, move |res| {
+                    let result = match res {
+                        Ok(v) => v.to_str().to_string(),
+                        Err(e) => format!("evaluate failed: {e}"),
+                    };
+                    reply_later(conn, json!({ "ok": true, "result": result }));
+                });
+                None
+            }
+            "debug-errors" => Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") })),
             other => err(format!("unknown command {other}")),
         }
     }
@@ -299,6 +325,7 @@ impl App {
         settings.set_allow_universal_access_from_file_urls(false);
         settings.set_enable_developer_extras(true);
         settings.set_media_playback_requires_user_gesture(false);
+        settings.set_default_charset("utf-8");
         let web = webkit::WebView::builder()
             .user_content_manager(&ucm)
             .settings(&settings)
@@ -374,6 +401,14 @@ impl App {
                 self.deliver_notes(tab);
             }
             "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
+            "error" => {
+                let text = msg["message"].as_str().unwrap_or_default().to_string();
+                eprintln!("codey stage error: {text}");
+                let mut errors = tab.js_errors.borrow_mut();
+                errors.push(text);
+                let excess = errors.len().saturating_sub(50);
+                errors.drain(..excess);
+            }
             "answer" => {
                 let id = msg["ask"].as_u64().unwrap_or_default();
                 let index = msg["index"].as_u64().unwrap_or_default() as usize;

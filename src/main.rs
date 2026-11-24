@@ -36,6 +36,7 @@ struct Tab {
     store: RefCell<Option<stage::Store>>,
     notes: RefCell<Vec<String>>,
     prompt_dirty: Cell<bool>,
+    js_errors: RefCell<Vec<String>>,
     linked: RefCell<Option<(String, String)>>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
@@ -221,6 +222,7 @@ impl App {
             store: RefCell::new(None),
             notes: RefCell::new(Vec::new()),
             prompt_dirty: Cell::new(false),
+            js_errors: RefCell::new(Vec::new()),
             linked: RefCell::new(None),
             monitors: RefCell::new(Vec::new()),
         });
@@ -429,6 +431,7 @@ fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
 
 fn build(gapp: &adw::Application) -> Rc<App> {
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    gtk::Window::set_default_icon_name(APP_ID);
 
     let view = adw::TabView::new();
     let tab_bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(true).build();
@@ -717,7 +720,7 @@ fn usage() {
 fn main() -> glib::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
-        Some("show" | "watch" | "ask") => {
+        Some("show" | "watch" | "ask" | "debug") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");

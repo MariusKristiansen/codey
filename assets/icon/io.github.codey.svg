@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b404c"/><stop offset="1" stop-color="#22252c"/></linearGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6b392"/><stop offset="1" stop-color="#e2774c"/></linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf5" stop-opacity=".95"/><stop offset="1" stop-color="#fffaf5" stop-opacity=".35"/></linearGradient>
+    <clipPath id="panel"><rect x="78" y="19" width="33" height="84" rx="10"/></clipPath>
+  </defs>
+  <rect x="8" y="14" width="112" height="104" rx="20" fill="#16181d"/>
+  <rect x="8" y="10" width="112" height="102" rx="20" fill="url(#body)"/>
+  <rect x="17" y="19" width="56" height="84" rx="10" fill="#282c34"/>
+  <path d="M28 49 l15 12 l-15 12" fill="none" stroke="#e8875f" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="48" y="67" width="17" height="7" rx="3.5" fill="#eceff4"/>
+  <g clip-path="url(#panel)">
+    <rect x="78" y="19" width="33" height="84" fill="url(#lit)"/>
+    <path d="M89 19 h11 l11 66 h-33 z" fill="url(#beam)"/>
+    <rect x="78" y="90" width="33" height="13" fill="#b4562f"/>
+    <ellipse cx="94.5" cy="90" rx="15" ry="4.5" fill="#fffaf5"/>
+  </g>
+</svg>

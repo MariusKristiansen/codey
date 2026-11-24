@@ -16,15 +16,23 @@ pub fn tab() -> Result<String, String> {
     std::env::var("CODEY_TAB").map_err(|_| "CODEY_TAB is not set: run this inside a codey tab".to_string())
 }
 
-pub fn request(mut req: Value) -> Result<Value, String> {
+pub fn connect() -> Result<UnixStream, String> {
+    UnixStream::connect(client_socket()).map_err(|e| format!("codey is not reachable: {e}"))
+}
+
+pub fn request(req: Value) -> Result<Value, String> {
+    request_on(connect()?, req)
+}
+
+pub fn request_on(mut stream: UnixStream, mut req: Value) -> Result<Value, String> {
     req["tab"] = Value::String(tab()?);
-    let mut stream = UnixStream::connect(client_socket()).map_err(|e| format!("codey is not reachable: {e}"))?;
     let mut line = req.to_string();
     line.push('\n');
     stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
     let mut reply = String::new();
     BufReader::new(stream).read_line(&mut reply).map_err(|e| e.to_string())?;
-    let reply: Value = serde_json::from_str(&reply).map_err(|_| "codey closed the connection without answering".to_string())?;
+    let reply: Value = serde_json::from_str(&reply)
+        .map_err(|_| "no answer: the question was cancelled or codey closed the connection".to_string())?;
     if reply["ok"].as_bool() == Some(true) {
         Ok(reply)
     } else {
@@ -88,6 +96,16 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             }
             let reply = request(ask_request(question, &options))?;
             Ok(reply["label"].as_str().unwrap_or_default().to_string())
+        }
+        "debug" => {
+            let what = args.get(1).map(String::as_str).unwrap_or_default();
+            let req = match what {
+                "js" => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
+                "errors" => json!({ "cmd": "debug-errors" }),
+                _ => return Err("usage: codey debug js <expression> | codey debug errors".into()),
+            };
+            let reply = request(req)?;
+            Ok(reply["result"].as_str().map(str::to_string).unwrap_or_else(|| reply["result"].to_string()))
         }
         _ => Err(usage()),
     }
