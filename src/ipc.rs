@@ -156,7 +156,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
                 .unwrap_or_default();
             Ok(if busy.is_empty() {
-                "codey is restarting; this tab's session resumes and gets a note when it's idle"
+                "codey is restarting; this tab's session resumes with the note as its first prompt"
                     .into()
             } else {
                 format!(
