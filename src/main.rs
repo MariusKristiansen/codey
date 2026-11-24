@@ -46,6 +46,7 @@ struct App {
     config: Config,
     quitting: Cell<bool>,
     shutting_down: Cell<bool>,
+    restoring: Cell<bool>,
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
     viewer_uri: String,
@@ -294,7 +295,7 @@ impl App {
     }
 
     fn save_if_changed(&self) {
-        if self.shutting_down.get() {
+        if self.shutting_down.get() || self.restoring.get() {
             return;
         }
         let now = self.snapshot();
@@ -460,6 +461,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         config: state::load_config(),
         quitting: Cell::new(false),
         shutting_down: Cell::new(false),
+        restoring: Cell::new(true),
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
         viewer_uri: pane::install_viewer_page(),
@@ -579,6 +581,9 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             t.term.grab_focus();
         }
     }
+
+    app.restoring.set(false);
+    app.sync_pane_button();
 
     let weak = Rc::downgrade(&app);
     glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
