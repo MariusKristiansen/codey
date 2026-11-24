@@ -273,7 +273,15 @@ impl App {
             }
             "hook" => {
                 if std::env::var_os("CODEY_DEBUG").is_some() {
-                    eprintln!("codey hook {}: {}", req["event"], req["data"]);
+                    eprintln!(
+                        "codey hook {} from claude {}: {}",
+                        req["event"], req["claude_pid"], req["data"]
+                    );
+                }
+                if let Some(from) = req["claude_pid"].as_i64()
+                    && from as i32 != tab.pid.get()
+                {
+                    return Some(json!({ "ok": true, "ignored": "not this tab's own claude" }));
                 }
                 self.apply_hook(
                     &tab,

@@ -407,12 +407,15 @@ impl App {
                         self.runtime_finding(doctor::Finding::problem(
                             "hooks vs sessions files",
                             format!(
-                                "tab \"{}\": hooks say session {}, the sessions file says {}",
+                                "tab \"{}\": codey had session {}, the sessions file for its claude (pid {pid}) says {}; corrected to the sessions file",
                                 tab.page.title(),
                                 hook_session.unwrap_or_default(),
                                 s.session_id
                             ),
                         ));
+                        let mut r = tab.record.borrow_mut();
+                        r.session_id = Some(s.session_id.clone());
+                        r.transcript = None;
                     }
                     if let Some(name) = &s.name {
                         tab.record.borrow_mut().name = Some(name.clone());
@@ -832,6 +835,26 @@ fn build(gapp: &adw::Application) -> Rc<App> {
                 .filter(|t| &t.page == page)
                 .map(|t| t.uid.clone())
                 .collect();
+            let pids: Vec<i32> = app
+                .tabs
+                .borrow()
+                .iter()
+                .filter(|t| &t.page == page)
+                .map(|t| t.pid.get())
+                .filter(|p| *p > 0)
+                .collect();
+            for pid in pids {
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+                glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                    if std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                        .ok()
+                        .and_then(|s| s.rfind(')').and_then(|i| s[i + 2..].chars().next()))
+                        .is_some_and(|state| state != 'Z')
+                    {
+                        unsafe { libc::kill(pid, libc::SIGKILL) };
+                    }
+                });
+            }
             for uid in closed {
                 app.cancel_asks(&uid);
             }

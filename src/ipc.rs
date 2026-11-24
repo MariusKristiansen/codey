@@ -79,6 +79,23 @@ fn usage() -> String {
     "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
 }
 
+fn nearest_claude() -> Option<i32> {
+    let mut pid = std::os::unix::process::parent_id() as i32;
+    for _ in 0..16 {
+        if std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "claude")
+        {
+            return Some(pid);
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let rest = &stat[stat.rfind(')')? + 2..];
+        pid = rest.split_whitespace().nth(1)?.parse().ok()?;
+        if pid <= 1 {
+            return None;
+        }
+    }
+    None
+}
+
 pub fn hook(event: &str) {
     let mut input = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
@@ -88,7 +105,7 @@ pub fn hook(event: &str) {
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
     let _ = request_on(
         stream,
-        json!({ "cmd": "hook", "event": event, "data": data }),
+        json!({ "cmd": "hook", "event": event, "data": data, "claude_pid": nearest_claude() }),
     );
 }
 

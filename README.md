@@ -15,6 +15,8 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 
 codey starts every `claude` with `--settings` holding hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification`, `SessionEnd`) that run `codey hook <event>`. They are added to your own hooks, not instead of them. The hooks are the main source: session id (follows `/clear` and `/resume`), the folder the session started in, the transcript path, and busy / idle / waiting-for-you. A permission prompt can only come mid-turn (between `UserPromptSubmit` and `Stop`), while the tab is already busy, so `Notification` never changes busy/idle; it only marks the tab for attention. That keeps a tab waiting on a prompt busy (notes never answer a prompt, restart waits for it) and an idle reminder idle, without reading the message text. Notes are pasted, Enter follows 500 ms later, and Enter is repeated once if no `UserPromptSubmit` arrived.
 
+Hook events are only accepted from the tab's own claude: `codey hook` reports the nearest `claude` process above it, and events from other claudes started inside a tab (agents, `claude -p` runs, which inherit `CODEY_TAB`) are ignored. If the sessions file for a tab's exact claude pid names a different session than codey has, codey takes the sessions file's and reports it in `codey doctor`. Closing a tab terminates its claude (SIGTERM, SIGKILL after 3 s).
+
 Undocumented internals are only used to fill gaps:
 
 | Internal | Used for |
