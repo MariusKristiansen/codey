@@ -15,11 +15,13 @@ pub struct TabRecord {
     pub media: Option<String>,
     #[serde(default)]
     pub pane_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_note: Option<String>,
 }
 
 impl TabRecord {
     pub fn new(cwd: String, args: Vec<String>) -> Self {
-        TabRecord { cwd, session_id: None, args, name: None, media: None, pane_open: false }
+        TabRecord { cwd, session_id: None, args, name: None, media: None, pane_open: false, pending_note: None }
     }
 }
 

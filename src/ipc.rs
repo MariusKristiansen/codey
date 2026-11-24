@@ -59,7 +59,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)]) -> Valu
 }
 
 fn usage() -> String {
-    "usage:\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+    "usage:\n  codey restart [note]\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
 }
 
 pub fn cli(args: &[String]) -> Result<String, String> {
@@ -96,6 +96,11 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             }
             let reply = request(ask_request(question, &options))?;
             Ok(reply["label"].as_str().unwrap_or_default().to_string())
+        }
+        "restart" => {
+            let note = args.get(1).cloned().unwrap_or_default();
+            request(json!({ "cmd": "restart", "note": note }))?;
+            Ok("codey is restarting; this tab's session resumes and gets a note when it's idle".into())
         }
         "debug" => {
             let what = args.get(1).map(String::as_str).unwrap_or_default();

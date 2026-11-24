@@ -10,7 +10,11 @@ use gtk::{gdk, gio, glib};
 use state::{Config, Saved, TabRecord};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static RESTART: AtomicBool = AtomicBool::new(false);
 use std::time::Duration;
 use vte::prelude::*;
 
@@ -228,6 +232,10 @@ impl App {
         });
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
+        let pending = tab.record.borrow_mut().pending_note.take();
+        if let Some(note) = pending {
+            tab.notes.borrow_mut().push(note);
+        }
         if tab.record.borrow().pane_open && tab.store.borrow().as_ref().is_some_and(|s| !s.entries.is_empty()) {
             self.show_pane(&tab);
         }
@@ -321,9 +329,9 @@ impl App {
             let Some(s) = sessions.values().find(|s| claude::is_descendant(s.pid, pid)) else {
                 continue;
             };
-            let (media, pane_open) = {
+            let (media, pane_open, pending_note) = {
                 let r = tab.record.borrow();
-                (r.media.clone(), r.pane_open)
+                (r.media.clone(), r.pane_open, r.pending_note.clone())
             };
             *tab.record.borrow_mut() = TabRecord {
                 cwd: s.cwd.clone(),
@@ -332,6 +340,7 @@ impl App {
                 name: s.name.clone(),
                 media,
                 pane_open,
+                pending_note,
             };
             tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
             tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
@@ -373,6 +382,7 @@ impl App {
                     name: info.and_then(|i| i.title),
                     media: stage::find_by_session(session_id),
                     pane_open: false,
+                    pending_note: None,
                 };
                 self.open_tab(record, true);
             }
@@ -720,7 +730,7 @@ fn usage() {
 fn main() -> glib::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
-        Some("show" | "watch" | "ask" | "debug") => {
+        Some("show" | "watch" | "ask" | "debug" | "restart") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");
@@ -777,5 +787,14 @@ fn main() -> glib::ExitCode {
             }
         }
     });
-    gapp.run()
+    let code = gapp.run();
+    if RESTART.load(Ordering::SeqCst) {
+        use std::os::unix::process::CommandExt;
+        let exe = std::env::current_exe()
+            .map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)").to_string()))
+            .unwrap_or_else(|_| PathBuf::from("codey"));
+        let err = std::process::Command::new(&exe).exec();
+        eprintln!("codey: restart failed: {err}");
+    }
+    code
 }

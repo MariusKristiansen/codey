@@ -13,6 +13,10 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 
 Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files (internal, not a documented API).
 
+## Restarting on a new build
+
+`codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked gets a note typed into its prompt once Claude is idle and the prompt is empty (default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself.
+
 ## The stage
 
 The app icon is `assets/icon/io.github.codey.svg` (symbolic: `io.github.codey-symbolic.svg`, also bundled in the extension); install both into `~/.local/share/icons/hicolor/{scalable,symbolic}/apps/`.

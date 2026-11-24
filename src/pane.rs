@@ -185,6 +185,19 @@ impl App {
                 });
                 None
             }
+            "restart" => {
+                let note = req["note"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "[codey] codey restarted on the new build; carry on where you left off.".into());
+                tab.record.borrow_mut().pending_note = Some(note);
+                self.save_if_changed();
+                crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
+                let window = self.window.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || window.close());
+                Some(json!({ "ok": true }))
+            }
             "debug-errors" => Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") })),
             other => err(format!("unknown command {other}")),
         }
