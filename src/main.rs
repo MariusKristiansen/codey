@@ -401,7 +401,6 @@ impl App {
             }
             let live = sessions.get(&pid);
             if tab.hooks_seen.get() {
-                let args = claude::resume_args(pid);
                 let hook_session = tab.record.borrow().session_id.clone();
                 if let Some(s) = live {
                     if hook_session.as_deref().is_some_and(|h| h != s.session_id) {
@@ -418,12 +417,6 @@ impl App {
                     if let Some(name) = &s.name {
                         tab.record.borrow_mut().name = Some(name.clone());
                     }
-                }
-                if !args.is_empty()
-                    || std::fs::read_to_string(format!("/proc/{pid}/comm"))
-                        .is_ok_and(|c| c.trim() == "claude")
-                {
-                    tab.record.borrow_mut().args = args;
                 }
                 let r = tab.record.borrow();
                 tab.page.set_title(r.name.as_deref().unwrap_or("claude"));
@@ -447,7 +440,6 @@ impl App {
                     let mut r = tab.record.borrow_mut();
                     r.cwd = s.cwd.clone();
                     r.session_id = Some(s.session_id.clone());
-                    r.args = s.args.clone();
                     r.name = s.name.clone();
                 }
                 tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
@@ -1145,7 +1137,7 @@ fn main() -> glib::ExitCode {
             }
             return glib::ExitCode::SUCCESS;
         }
-        Some("show" | "watch" | "ask" | "debug" | "restart") => {
+        Some("show" | "watch" | "ask" | "debug" | "restart" | "close") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");

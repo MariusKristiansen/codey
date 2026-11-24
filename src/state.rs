@@ -94,10 +94,14 @@ pub fn load_config() -> Config {
 }
 
 pub fn load() -> Saved {
-    fs::read_to_string(state_path())
+    let mut saved: Saved = fs::read_to_string(state_path())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for tab in &mut saved.tabs {
+        tab.args.retain(|a| !a.starts_with("[codey]"));
+    }
+    saved
 }
 
 pub fn save(saved: &Saved) {

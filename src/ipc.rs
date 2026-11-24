@@ -165,6 +165,17 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 )
             })
         }
+        "close" => {
+            let req = match args.get(1).map(String::as_str) {
+                Some("--fresh") => json!({ "cmd": "close", "fresh": true }),
+                Some("--title") => {
+                    json!({ "cmd": "close", "title": args.get(2).ok_or("usage: codey close --fresh | --title <name>")? })
+                }
+                _ => return Err("usage: codey close --fresh | --title <name>".into()),
+            };
+            let reply = request(req)?;
+            Ok(format!("closed {} tab(s)", reply["closed"]))
+        }
         "debug" => {
             let what = args.get(1).map(String::as_str).unwrap_or_default();
             let req = match what {

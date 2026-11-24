@@ -290,6 +290,34 @@ impl App {
                     .unwrap_or_default();
                 Some(json!({ "ok": true, "result": text }))
             }
+            "close" => {
+                let fresh = req["fresh"].as_bool().unwrap_or(false);
+                let title = req["title"].as_str().map(str::to_lowercase);
+                let targets: Vec<adw::TabPage> = self
+                    .tabs
+                    .borrow()
+                    .iter()
+                    .filter(|t| t.uid != tab.uid)
+                    .filter(|t| {
+                        let r = t.record.borrow();
+                        let never_used = match (&r.session_id, &r.transcript) {
+                            (None, _) => true,
+                            (Some(_), Some(path)) => !std::path::Path::new(path).is_file(),
+                            (Some(id), None) => !crate::claude::has_transcript(id),
+                        };
+                        (fresh && never_used)
+                            || title
+                                .as_deref()
+                                .is_some_and(|w| t.page.title().to_lowercase() == w)
+                    })
+                    .map(|t| t.page.clone())
+                    .collect();
+                let n = targets.len();
+                for page in targets {
+                    self.view.close_page(&page);
+                }
+                Some(json!({ "ok": true, "closed": n }))
+            }
             "debug-errors" => {
                 Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") }))
             }

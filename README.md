@@ -35,6 +35,10 @@ The arrow on the New session button (or Ctrl+Shift+F) opens the same menu as the
 
 Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the conversation text of each session, updated incrementally (only new bytes are read) at startup and on every search. It mirrors Claude Code's session files: when Claude Code deletes a session (by default after ~30 days), its index entry is deleted on the next update.
 
+## Closing tabs from a session
+
+`codey close --fresh` closes every other tab whose session was never used (nothing typed, no transcript); `codey close --title <name>` closes the tab with that title. The tab that runs the command is never closed.
+
 ## Restarting on a new build
 
 `codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), waits until every other tab's Claude is idle (a banner across the window names the busy tabs and has a Cancel button; `codey restart cancel` also drops it), then saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked is resumed with a note as its initial prompt (`claude --resume <id> "<note>"`, default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself. Claude runs it only after any startup dialog (like the folder-trust prompt in your home folder) is answered.
