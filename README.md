@@ -27,7 +27,7 @@ Undocumented internals are only used to fill gaps:
 
 ## Tabs in the header and in the top bar
 
-codey's tabs sit in its header bar (no separate tab row). The GNOME extension also shows them as chips in the screen's top bar, next to Activities: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
+codey's tabs sit in its header bar (no separate tab row). When they don't fit, scroll the tab bar with the mouse wheel, or use the ▾ at its end (Ctrl+Shift+A) for a list of all tabs with their status. The GNOME extension also shows them as chips in the screen's top bar, next to Activities: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
 
 ## Sessions menu and search
 
@@ -67,6 +67,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 | Ctrl+Shift+C / V | Copy / paste |
 | Ctrl+Shift+P | Show or hide the stage |
 | Ctrl+Shift+F | Sessions menu and search |
+| Ctrl+Shift+A | List of all tabs (also the ▾ at the end of the tab bar) |
 | Shift+Enter | Newline in the Claude prompt |
 | Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |

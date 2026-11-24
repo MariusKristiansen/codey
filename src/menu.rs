@@ -335,3 +335,72 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
     }
     button
 }
+
+pub fn tab_list(view: &adw::TabView) -> gtk::MenuButton {
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    list.add_css_class("navigation-sidebar");
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .max_content_height(520)
+        .propagate_natural_height(true)
+        .child(&list)
+        .build();
+    scroller.set_width_request(320);
+    let popover = gtk::Popover::builder().child(&scroller).build();
+    let button = gtk::MenuButton::builder()
+        .icon_name("pan-down-symbolic")
+        .tooltip_text("All tabs (Ctrl+Shift+A)")
+        .popover(&popover)
+        .build();
+    button.add_css_class("flat");
+    {
+        let view = view.clone();
+        let list = list.clone();
+        popover.connect_show(move |_| {
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+            let selected = view.selected_page();
+            for i in 0..view.n_pages() {
+                let page = view.nth_page(i);
+                let status = if page.needs_attention() {
+                    Some("needs you")
+                } else if page.is_loading() {
+                    Some("working…")
+                } else {
+                    None
+                };
+                let tick = if Some(&page) == selected.as_ref() {
+                    "✓ "
+                } else {
+                    ""
+                };
+                let tooltip = page.tooltip().map(|t| t.to_string()).unwrap_or_default();
+                let folder_line = tooltip.lines().next().unwrap_or("").to_string();
+                list.append(&row(
+                    &format!("{tick}{}", page.title()),
+                    &folder(&folder_line),
+                    status,
+                    None,
+                ));
+            }
+            if let Some(first) = list.row_at_index(0) {
+                first.grab_focus();
+            }
+        });
+    }
+    {
+        let view = view.clone();
+        let popover = popover.clone();
+        list.connect_row_activated(move |_, row| {
+            let i = row.index();
+            if i >= 0 && i < view.n_pages() {
+                view.set_selected_page(&view.nth_page(i));
+            }
+            popover.popdown();
+        });
+    }
+    button
+}

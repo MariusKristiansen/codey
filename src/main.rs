@@ -677,6 +677,8 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     header.pack_end(&pane_button);
     tab_bar.set_hexpand(true);
     header.set_title_widget(Some(&tab_bar));
+    let tab_list = menu::tab_list(&view);
+    tab_bar.set_end_action_widget(Some(&tab_list));
 
     let restart_banner = adw::Banner::builder()
         .button_label("Cancel")
@@ -744,6 +746,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let sb = sessions_button.clone();
     sessions_action.connect_activate(move |_, _| sb.popup());
     window.add_action(&sessions_action);
+    let tabs_action = gio::SimpleAction::new("tab-list", None);
+    let tl = tab_list.clone();
+    tabs_action.connect_activate(move |_, _| tl.popup());
+    window.add_action(&tabs_action);
+    gapp.set_accels_for_action("win.tab-list", &["<Ctrl><Shift>a"]);
     gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {
