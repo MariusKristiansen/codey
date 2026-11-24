@@ -769,6 +769,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         &css,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
+    menu::install_css(&gtk::prelude::WidgetExt::display(&window));
     let sessions_action = gio::SimpleAction::new("sessions-menu", None);
     let sb = sessions_button.clone();
     sessions_action.connect_activate(move |_, _| sb.popup());

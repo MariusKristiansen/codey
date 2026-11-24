@@ -1,8 +1,29 @@
 use crate::{App, claude, search, state};
 use adw::prelude::*;
 use gtk::{gio, glib};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
+
+const CSS: &str = "
+.codey-dot { font-size: 10px; }
+.codey-dot.busy { color: #f0c674; }
+.codey-dot.attn { color: #e8875f; }
+.codey-dot.idle { color: alpha(currentColor, 0.3); }
+.codey-pill { font-size: smaller; padding: 1px 8px; border-radius: 999px; background-color: alpha(currentColor, 0.1); }
+.codey-pill.attn { background-color: alpha(#e8875f, 0.25); }
+.codey-menu-heading { margin: 12px 6px 6px 6px; }
+.codey-menu-empty { margin: 18px; }
+";
+
+pub fn install_css(display: &gtk::gdk::Display) {
+    let css = gtk::CssProvider::new();
+    css.load_from_string(CSS);
+    gtk::style_context_add_provider_for_display(
+        display,
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
 
 fn ago(secs: u64) -> String {
     let now = std::time::SystemTime::now()
@@ -11,85 +32,120 @@ fn ago(secs: u64) -> String {
         .unwrap_or(0);
     let d = now.saturating_sub(secs);
     match d {
-        0..60 => "now".into(),
-        60..3600 => format!("{} min", d / 60),
-        3600..86400 => format!("{} h", d / 3600),
-        _ => format!("{} d", d / 86400),
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", d / 60),
+        3600..86400 => format!("{} h ago", d / 3600),
+        _ => format!("{} d ago", d / 86400),
     }
 }
 
-fn folder(path: &str) -> String {
+fn short_folder(path: &str) -> String {
     let home = state::home_dir();
-    if path == home || path.is_empty() {
-        String::new()
-    } else if let Some(rest) = path.strip_prefix(&format!("{home}/")) {
-        format!("~/{rest}")
+    if path.is_empty() || path == home {
+        return String::new();
+    }
+    let display = match path.strip_prefix(&format!("{home}/")) {
+        Some(rest) => format!("~/{rest}"),
+        None => path.to_string(),
+    };
+    let parts: Vec<&str> = display.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() > 3 {
+        format!("…/{}", parts[parts.len() - 2..].join("/"))
     } else {
-        path.to_string()
+        display
     }
 }
 
-fn row(title: &str, detail: &str, extra: Option<&str>, snippet: Option<&str>) -> gtk::ListBoxRow {
-    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    vbox.set_margin_top(6);
-    vbox.set_margin_bottom(6);
-    vbox.set_margin_start(8);
-    vbox.set_margin_end(8);
-    let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let t = gtk::Label::builder()
-        .label(title)
-        .xalign(0.0)
-        .hexpand(true)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    t.add_css_class("heading");
-    top.append(&t);
-    if let Some(extra) = extra {
-        let e = gtk::Label::new(Some(extra));
-        e.add_css_class("dim-label");
-        e.add_css_class("caption");
-        top.append(&e);
-    }
-    vbox.append(&top);
-    if !detail.is_empty() {
-        let d = gtk::Label::builder()
-            .label(detail)
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        d.add_css_class("dim-label");
-        d.add_css_class("caption");
-        vbox.append(&d);
-    }
-    if let Some(s) = snippet {
-        let sn = gtk::Label::builder()
-            .label(s)
-            .xalign(0.0)
-            .wrap(true)
-            .lines(2)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(60)
-            .build();
-        sn.add_css_class("caption");
-        vbox.append(&sn);
-    }
-    gtk::ListBoxRow::builder().child(&vbox).build()
+#[derive(Clone, Copy)]
+enum Status {
+    Busy,
+    Attention,
+    Idle,
 }
 
-fn heading(text: &str) -> gtk::ListBoxRow {
-    let l = gtk::Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .margin_top(8)
-        .margin_start(8)
+fn dot(status: Status) -> gtk::Label {
+    let l = gtk::Label::new(Some("●"));
+    l.add_css_class("codey-dot");
+    l.add_css_class(match status {
+        Status::Busy => "busy",
+        Status::Attention => "attn",
+        Status::Idle => "idle",
+    });
+    l.set_valign(gtk::Align::Center);
+    l
+}
+
+fn pill(text: &str, attention: bool) -> gtk::Label {
+    let l = gtk::Label::new(Some(text));
+    l.add_css_class("codey-pill");
+    if attention {
+        l.add_css_class("attn");
+    }
+    l.set_valign(gtk::Align::Center);
+    l
+}
+
+fn session_row(title: &str, subtitle: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .use_markup(false)
+        .activatable(true)
+        .title_lines(1)
+        .subtitle_lines(3)
         .build();
-    l.add_css_class("caption-heading");
-    l.add_css_class("dim-label");
-    gtk::ListBoxRow::builder()
-        .child(&l)
-        .activatable(false)
-        .selectable(false)
-        .build()
+    if !subtitle.is_empty() {
+        row.set_subtitle(subtitle);
+    }
+    row
+}
+
+fn section(parent: &gtk::Box, title: &str) -> gtk::ListBox {
+    let heading = gtk::Label::builder().label(title).xalign(0.0).build();
+    heading.add_css_class("heading");
+    heading.add_css_class("codey-menu-heading");
+    parent.append(&heading);
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    list.add_css_class("boxed-list");
+    parent.append(&list);
+    list
+}
+
+fn tab_status(working: bool, attention: bool) -> Status {
+    if attention {
+        Status::Attention
+    } else if working {
+        Status::Busy
+    } else {
+        Status::Idle
+    }
+}
+
+fn decorate_tab_row(row: &adw::ActionRow, status: Status, current: bool) {
+    row.add_prefix(&dot(status));
+    match status {
+        Status::Busy => {
+            let spinner = gtk::Spinner::builder()
+                .spinning(true)
+                .valign(gtk::Align::Center)
+                .build();
+            row.add_suffix(&spinner);
+        }
+        Status::Attention => row.add_suffix(&pill("needs you", true)),
+        Status::Idle => {}
+    }
+    if current {
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        check.set_valign(gtk::Align::Center);
+        row.add_suffix(&check);
+    }
+}
+
+fn clear(b: &gtk::Box) {
+    while let Some(child) = b.first_child() {
+        b.remove(&child);
+    }
 }
 
 pub fn build(app: &Rc<App>) -> adw::SplitButton {
@@ -99,21 +155,19 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
         .build();
     let deep = gtk::ToggleButton::builder()
         .label("Deep")
-        .tooltip_text("Search what was said, not just names")
+        .tooltip_text("Search what was said, not just session names")
         .build();
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    bar.add_css_class("linked");
     bar.append(&entry);
     bar.append(&deep);
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .build();
-    list.add_css_class("navigation-sidebar");
+
+    let sections = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_height(420)
         .max_content_height(560)
         .propagate_natural_height(true)
-        .child(&list)
+        .child(&sections)
         .build();
     let message = gtk::Label::builder()
         .xalign(0.0)
@@ -121,19 +175,31 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
         .visible(false)
         .build();
     message.add_css_class("error");
-    let new_session = gtk::Button::with_label("New session");
-    new_session.set_action_name(Some("win.new-tab"));
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    content.set_margin_top(8);
-    content.set_margin_bottom(8);
-    content.set_margin_start(8);
-    content.set_margin_end(8);
-    content.set_width_request(460);
+
+    let new_session = gtk::Button::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("tab-new-symbolic")
+                .label("New session")
+                .build(),
+        )
+        .action_name("win.new-tab")
+        .build();
+    new_session.add_css_class("pill");
+    new_session.set_halign(gtk::Align::Center);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.set_width_request(440);
     content.append(&bar);
     content.append(&message);
     content.append(&scroller);
     content.append(&new_session);
     let popover = gtk::Popover::builder().child(&content).build();
+
     let button = adw::SplitButton::builder()
         .icon_name("tab-new-symbolic")
         .tooltip_text("New session (Ctrl+Shift+T)")
@@ -142,23 +208,41 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
         .popover(&popover)
         .build();
 
-    let actions: Rc<RefCell<Vec<Option<String>>>> = Rc::new(RefCell::new(Vec::new()));
     let generation = Rc::new(Cell::new(0u64));
+    let open_session: Rc<dyn Fn(&str)> = {
+        let app = Rc::downgrade(app);
+        let popover = popover.clone();
+        let message = message.clone();
+        Rc::new(move |id: &str| {
+            let Some(app) = app.upgrade() else { return };
+            match app.open_session(id) {
+                Ok(()) => {
+                    message.set_visible(false);
+                    popover.popdown();
+                }
+                Err(e) => {
+                    message.set_label(&e);
+                    message.set_visible(true);
+                }
+            }
+        })
+    };
 
     let refresh: Rc<dyn Fn()> = {
         let app = Rc::downgrade(app);
-        let list = list.clone();
+        let sections = sections.clone();
         let entry = entry.clone();
         let deep = deep.clone();
-        let actions = actions.clone();
         let generation = generation.clone();
+        let open_session = open_session.clone();
         Rc::new(move || {
             let Some(app) = app.upgrade() else { return };
-            let query = entry.text().to_string();
-            let deep_on = deep.is_active();
+            let query = entry.text().trim().to_string();
+            let deep_search = deep.is_active() && !query.is_empty();
             let gen_now = generation.get() + 1;
             generation.set(gen_now);
-            let open: Vec<(Option<String>, String, String, bool)> = app
+            let selected = app.view.selected_page();
+            let open: Vec<(Option<String>, String, String, Status, bool)> = app
                 .tabs
                 .borrow()
                 .iter()
@@ -166,19 +250,23 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
                     let r = t.record.borrow();
                     (
                         r.session_id.clone(),
-                        r.name.clone().unwrap_or_else(|| "claude".into()),
+                        t.page.title().to_string(),
                         r.cwd.clone(),
-                        t.running.get() && t.was_busy.get(),
+                        tab_status(
+                            t.running.get() && t.was_busy.get(),
+                            t.page.needs_attention(),
+                        ),
+                        Some(&t.page) == selected.as_ref(),
                     )
                 })
                 .collect();
-            let list = list.clone();
-            let actions = actions.clone();
+            let sections = sections.clone();
             let generation = generation.clone();
+            let open_session = open_session.clone();
             glib::spawn_future_local(async move {
                 let q = query.clone();
                 let hits = gio::spawn_blocking(move || {
-                    let hits = search::search(&q, deep_on && !q.trim().is_empty(), 40);
+                    let hits = search::search(&q, deep_search, 40);
                     let sessions = claude::live_sessions();
                     hits.into_iter()
                         .map(|h| {
@@ -193,107 +281,92 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
                 if generation.get() != gen_now {
                     return;
                 }
-                while let Some(child) = list.first_child() {
-                    list.remove(&child);
-                }
-                let mut acts = Vec::new();
+                clear(&sections);
                 let open_ids: Vec<String> = open.iter().filter_map(|o| o.0.clone()).collect();
                 let q_lower = query.to_lowercase();
-                let open_shown: Vec<_> = open
-                    .iter()
-                    .filter(|(_, title, cwd, _)| {
-                        q_lower.is_empty()
-                            || deep_on
-                            || title.to_lowercase().contains(&q_lower)
-                            || cwd.to_lowercase().contains(&q_lower)
-                    })
-                    .collect();
-                if !open_shown.is_empty() && !(deep_on && !query.trim().is_empty()) {
-                    list.append(&heading("Open tabs"));
-                    acts.push(None);
-                    for (id, title, cwd, busy) in open_shown {
-                        list.append(&row(title, &folder(cwd), busy.then_some("working…"), None));
-                        acts.push(id.clone().or(Some(String::new())));
+                if !deep_search {
+                    let shown: Vec<_> = open
+                        .iter()
+                        .filter(|(_, title, cwd, _, _)| {
+                            q_lower.is_empty()
+                                || title.to_lowercase().contains(&q_lower)
+                                || cwd.to_lowercase().contains(&q_lower)
+                        })
+                        .collect();
+                    if !shown.is_empty() {
+                        let list = section(&sections, "Open tabs");
+                        for (id, title, cwd, status, current) in shown {
+                            let row = session_row(title, &short_folder(cwd));
+                            decorate_tab_row(&row, *status, *current);
+                            if let Some(id) = id.clone() {
+                                let open_session = open_session.clone();
+                                row.connect_activated(move |_| open_session(&id));
+                            }
+                            list.append(&row);
+                        }
                     }
                 }
                 let rest: Vec<_> = hits
                     .into_iter()
-                    .filter(|(h, _)| !open_ids.contains(&h.session_id) || deep_on)
+                    .filter(|(h, _)| deep_search || !open_ids.contains(&h.session_id))
+                    .take(if query.is_empty() { 10 } else { 40 })
                     .collect();
-                let label = if query.trim().is_empty() {
+                let heading = if query.is_empty() {
                     "Recent sessions".to_string()
-                } else if deep_on {
-                    format!("Sessions mentioning \"{query}\"")
+                } else if deep_search {
+                    format!("Sessions mentioning “{query}”")
                 } else {
-                    format!("Sessions named like \"{query}\"")
+                    format!("Sessions matching “{query}”")
                 };
-                list.append(&heading(&label));
-                acts.push(None);
                 if rest.is_empty() {
-                    list.append(&heading("No sessions found"));
-                    acts.push(None);
-                }
-                for (h, elsewhere) in
-                    rest.into_iter()
-                        .take(if query.trim().is_empty() { 12 } else { 40 })
-                {
-                    let mut detail: Vec<String> =
-                        [folder(h.cwd.as_deref().unwrap_or("")), ago(h.modified)]
-                            .into_iter()
-                            .filter(|d| !d.is_empty())
-                            .collect();
-                    if deep_on && h.matches > 0 {
-                        detail.push(format!(
-                            "{} match{}",
-                            h.matches,
-                            if h.matches == 1 { "" } else { "es" }
-                        ));
+                    if !query.is_empty() {
+                        let empty = gtk::Label::builder().label("No sessions found").build();
+                        empty.add_css_class("dim-label");
+                        empty.add_css_class("codey-menu-empty");
+                        sections.append(&empty);
                     }
-                    let extra = if open_ids.contains(&h.session_id) {
-                        Some("open")
-                    } else if elsewhere {
-                        Some("open in another terminal")
-                    } else {
-                        None
-                    };
-                    list.append(&row(
-                        h.title.as_deref().unwrap_or("untitled"),
-                        &detail.join(" · "),
-                        extra,
-                        h.snippet.as_deref(),
-                    ));
-                    acts.push(Some(h.session_id.clone()));
+                } else {
+                    let list = section(&sections, &heading);
+                    for (h, elsewhere) in rest {
+                        let mut meta: Vec<String> = vec![
+                            short_folder(h.cwd.as_deref().unwrap_or("")),
+                            ago(h.modified),
+                        ];
+                        if deep_search && h.matches > 0 {
+                            meta.push(format!(
+                                "{} match{}",
+                                h.matches,
+                                if h.matches == 1 { "" } else { "es" }
+                            ));
+                        }
+                        let mut subtitle = meta
+                            .into_iter()
+                            .filter(|m| !m.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        if let Some(s) = &h.snippet {
+                            subtitle.push('\n');
+                            subtitle.push_str(s);
+                        }
+                        let row = session_row(
+                            h.title.as_deref().unwrap_or("Untitled session"),
+                            &subtitle,
+                        );
+                        if open_ids.contains(&h.session_id) {
+                            row.add_suffix(&pill("open", false));
+                        } else if elsewhere {
+                            row.add_suffix(&pill("in another terminal", false));
+                        }
+                        let id = h.session_id.clone();
+                        let open_session = open_session.clone();
+                        row.connect_activated(move |_| open_session(&id));
+                        list.append(&row);
+                    }
                 }
-                *actions.borrow_mut() = acts;
             });
         })
     };
 
-    {
-        let app = Rc::downgrade(app);
-        let actions = actions.clone();
-        let popover = popover.clone();
-        let message = message.clone();
-        list.connect_row_activated(move |_, row| {
-            let Some(app) = app.upgrade() else { return };
-            let Some(Some(id)) = actions.borrow().get(row.index() as usize).cloned() else {
-                return;
-            };
-            if id.is_empty() {
-                return;
-            }
-            match app.open_session(&id) {
-                Ok(()) => {
-                    message.set_visible(false);
-                    popover.popdown();
-                }
-                Err(e) => {
-                    message.set_label(&e);
-                    message.set_visible(true);
-                }
-            }
-        });
-    }
     {
         let refresh = refresh.clone();
         let pending: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
@@ -327,15 +400,17 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
         });
     }
     {
-        let list = list.clone();
+        let sections = sections.clone();
         entry.connect_activate(move |_| {
-            let mut i = 0;
-            while let Some(row) = list.row_at_index(i) {
-                if row.is_activatable() {
+            let mut child = sections.first_child();
+            while let Some(w) = child {
+                if let Ok(list) = w.clone().downcast::<gtk::ListBox>()
+                    && let Some(row) = list.row_at_index(0)
+                {
                     row.emit_activate();
                     break;
                 }
-                i += 1;
+                child = w.next_sibling();
             }
         });
     }
@@ -343,18 +418,21 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
 }
 
 pub fn tab_list(view: &adw::TabView) -> gtk::MenuButton {
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .build();
-    list.add_css_class("navigation-sidebar");
+    let sections = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .max_content_height(520)
         .propagate_natural_height(true)
-        .child(&list)
+        .child(&sections)
         .build();
-    scroller.set_width_request(320);
-    let popover = gtk::Popover::builder().child(&scroller).build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.set_margin_top(6);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.set_width_request(340);
+    content.append(&scroller);
+    let popover = gtk::Popover::builder().child(&content).build();
     let button = gtk::MenuButton::builder()
         .icon_name("pan-down-symbolic")
         .tooltip_text("All tabs (Ctrl+Shift+A)")
@@ -363,49 +441,40 @@ pub fn tab_list(view: &adw::TabView) -> gtk::MenuButton {
     button.add_css_class("flat");
     {
         let view = view.clone();
-        let list = list.clone();
+        let sections = sections.clone();
+        let popover2 = popover.clone();
         popover.connect_show(move |_| {
-            while let Some(child) = list.first_child() {
-                list.remove(&child);
-            }
+            clear(&sections);
+            let list = section(
+                &sections,
+                &format!(
+                    "{} tab{}",
+                    view.n_pages(),
+                    if view.n_pages() == 1 { "" } else { "s" }
+                ),
+            );
             let selected = view.selected_page();
             for i in 0..view.n_pages() {
                 let page = view.nth_page(i);
-                let status = if page.needs_attention() {
-                    Some("needs you")
-                } else if page.is_loading() {
-                    Some("working…")
-                } else {
-                    None
-                };
-                let tick = if Some(&page) == selected.as_ref() {
-                    "✓ "
-                } else {
-                    ""
-                };
                 let tooltip = page.tooltip().map(|t| t.to_string()).unwrap_or_default();
-                let folder_line = tooltip.lines().next().unwrap_or("").to_string();
-                list.append(&row(
-                    &format!("{tick}{}", page.title()),
-                    &folder(&folder_line),
-                    status,
-                    None,
-                ));
+                let folder = short_folder(tooltip.lines().next().unwrap_or(""));
+                let row = session_row(&page.title(), &folder);
+                decorate_tab_row(
+                    &row,
+                    tab_status(page.is_loading(), page.needs_attention()),
+                    Some(&page) == selected.as_ref(),
+                );
+                let view = view.clone();
+                let popover = popover2.clone();
+                row.connect_activated(move |_| {
+                    view.set_selected_page(&page);
+                    popover.popdown();
+                });
+                list.append(&row);
             }
             if let Some(first) = list.row_at_index(0) {
                 first.grab_focus();
             }
-        });
-    }
-    {
-        let view = view.clone();
-        let popover = popover.clone();
-        list.connect_row_activated(move |_, row| {
-            let i = row.index();
-            if i >= 0 && i < view.n_pages() {
-                view.set_selected_page(&view.nth_page(i));
-            }
-            popover.popdown();
         });
     }
     button

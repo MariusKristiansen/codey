@@ -326,6 +326,16 @@ impl App {
                 }
                 Some(json!({ "ok": true, "closed": n }))
             }
+            "debug-action" => {
+                let name = req["name"].as_str().unwrap_or_default().to_string();
+                let ok = gio::prelude::ActionGroupExt::has_action(&self.window, &name);
+                if ok {
+                    gio::prelude::ActionGroupExt::activate_action(&self.window, &name, None);
+                }
+                Some(
+                    json!({ "ok": ok, "result": if ok { "activated" } else { "no such action" }, "error": "no such action" }),
+                )
+            }
             "debug-errors" => {
                 Some(json!({ "ok": true, "result": tab.js_errors.borrow().join("\n") }))
             }
