@@ -25,6 +25,10 @@ Undocumented internals are only used to fill gaps:
 
 **Self-checks:** at startup codey checks these internals (fields, formats, the `claude` version), and while running it checks that hooks arrive and agree with the sessions files. Problems show as a banner in the window (Details lists them), as a warning in the GNOME menu, and in `codey doctor`, which works with or without a running codey.
 
+## Tabs in the header and in the top bar
+
+codey's tabs sit in its header bar (no separate tab row). The GNOME extension also shows them as chips in the screen's top bar, next to Activities: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
+
 ## Sessions menu and search
 
 The arrow on the New session button (or Ctrl+Shift+F) opens the same menu as the GNOME extension: open tabs with status, recent sessions, and a search field. Plain search matches session names (your `/rename` name or Claude's title), folder and id. **Deep** searches what was said: your messages and Claude's replies, without tool output or system text, showing match counts and a snippet. Click a result to switch to its tab or open it. The extension's menu has the same field and a Deep switch. From a shell: `codey search [--deep] [--json] <words>`.

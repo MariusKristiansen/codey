@@ -119,10 +119,47 @@ class SessionItem extends PopupMenu.PopupBaseMenuItem {
     }
 });
 
+class Chips {
+    constructor() {
+        this.box = new St.BoxLayout({style: 'spacing: 6px; margin-left: 12px;', y_align: Clutter.ActorAlign.CENTER});
+        Main.panel._leftBox.add_child(this.box);
+        this._key = '';
+    }
+
+    update(data) {
+        const tabs = data?.codey_running ? (data.open ?? []) : [];
+        const key = JSON.stringify(tabs.map(t => [t.session_id, t.title, t.status, t.attention, t.selected]));
+        if (key === this._key)
+            return;
+        this._key = key;
+        this.box.destroy_all_children();
+        for (const t of tabs) {
+            const color = t.attention ? '#e8875f' : t.status === 'busy' ? '#f0c674' : '#8d93a1';
+            const chip = new St.Button({
+                style: `border-radius: 10px; padding: 1px 9px; background-color: ${t.selected ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.07)'};`,
+                reactive: true,
+                can_focus: true,
+                track_hover: true,
+            });
+            const inner = new St.BoxLayout({style: 'spacing: 6px;'});
+            inner.add_child(new St.Widget({style: `width: 7px; height: 7px; border-radius: 4px; background-color: ${color};`, y_align: Clutter.ActorAlign.CENTER}));
+            inner.add_child(new St.Label({text: t.title, y_align: Clutter.ActorAlign.CENTER, style: 'font-size: 0.9em;'}));
+            chip.set_child(inner);
+            chip.connect('clicked', () => openSession(t.session_id, t.elsewhere_pids, t.title));
+            this.box.add_child(chip);
+        }
+    }
+
+    destroy() {
+        this.box.destroy();
+    }
+}
+
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
-    _init() {
+    _init(onData) {
         super._init(0.0, 'codey');
+        this._onData = onData;
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
         const iconFile = GLib.build_filenamev([GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]), 'codey-symbolic.svg']);
         box.add_child(new St.Icon({gicon: Gio.icon_new_for_string(iconFile), style_class: 'system-status-icon'}));
@@ -181,6 +218,7 @@ class Indicator extends PanelMenu.Button {
         } catch (e) {
             this._data = {error: e.message};
         }
+        this._onData?.(this._data);
         const busy = (this._data.open ?? []).filter(t => t.status === 'busy').length;
         this._count.text = busy ? `${busy}` : '';
         this._count.visible = busy > 0;
@@ -298,12 +336,15 @@ class Indicator extends PanelMenu.Button {
 
 export class Codey {
     constructor() {
-        this._indicator = new Indicator();
+        this._chips = new Chips();
+        this._indicator = new Indicator(data => this._chips?.update(data));
         Main.panel.addToStatusArea('codey', this._indicator);
     }
 
     destroy() {
         this._indicator?.destroy();
         this._indicator = null;
+        this._chips?.destroy();
+        this._chips = null;
     }
 }

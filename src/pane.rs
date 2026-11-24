@@ -135,6 +135,8 @@ impl App {
                             "cwd": r.cwd,
                             "status": if !t.running.get() { "stopped" } else if t.was_busy.get() { "busy" } else { "idle" },
                             "hooks": t.hooks_seen.get(),
+                            "attention": t.page.needs_attention(),
+                            "selected": self.view.selected_page().as_ref() == Some(&t.page),
                             "notes_waiting": t.notes.borrow().len(),
                             "prompt_dirty": t.prompt_dirty.get(),
                         })

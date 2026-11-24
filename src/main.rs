@@ -675,6 +675,8 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .tooltip_text("Show or hide the stage (Ctrl+Shift+P)")
         .build();
     header.pack_end(&pane_button);
+    tab_bar.set_hexpand(true);
+    header.set_title_widget(Some(&tab_bar));
 
     let restart_banner = adw::Banner::builder()
         .button_label("Cancel")
@@ -688,7 +690,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     toolbar.add_top_bar(&header);
     toolbar.add_top_bar(&restart_banner);
     toolbar.add_top_bar(&doctor_banner);
-    toolbar.add_top_bar(&tab_bar);
     toolbar.set_content(Some(&view));
 
     let window = adw::ApplicationWindow::builder()
@@ -947,6 +948,8 @@ struct OpenTab {
     title: String,
     cwd: String,
     status: String,
+    attention: bool,
+    selected: bool,
     elsewhere_pids: Option<Vec<i32>>,
 }
 
@@ -1009,6 +1012,8 @@ fn print_listing() {
                         title: t["title"].as_str().unwrap_or("claude").to_string(),
                         cwd: t["cwd"].as_str().unwrap_or_default().to_string(),
                         status: t["status"].as_str().unwrap_or("idle").to_string(),
+                        attention: t["attention"].as_bool().unwrap_or(false),
+                        selected: t["selected"].as_bool().unwrap_or(false),
                         elsewhere_pids: None,
                     })
                     .collect()
@@ -1032,6 +1037,8 @@ fn print_listing() {
                         .map(|l| if l.busy() { "busy" } else { "idle" })
                         .unwrap_or("stopped")
                         .into(),
+                    attention: false,
+                    selected: false,
                     elsewhere_pids: elsewhere(r.session_id.as_ref()),
                 }
             })
