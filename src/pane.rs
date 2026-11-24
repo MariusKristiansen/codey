@@ -1,0 +1,413 @@
+use crate::viewer::{self, Entry, Note, Region, Store};
+use crate::{App, Tab, ipc};
+use adw::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use vte::prelude::*;
+use webkit::prelude::*;
+
+pub struct PendingAsk {
+    pub tab: String,
+    pub conn: gio::SocketConnection,
+    pub labels: Vec<String>,
+}
+
+pub fn open_sandbox() {
+    let Some(context) = webkit::WebContext::default() else { return };
+    let media = viewer::media_root();
+    let _ = std::fs::create_dir_all(&media);
+    for path in [media, PathBuf::from("/tmp")] {
+        if path.is_dir() {
+            context.add_path_to_sandbox(&path, true);
+        }
+    }
+}
+
+pub fn install_viewer_page() -> String {
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+    let path = base.join("codey/viewer.html");
+    let _ = std::fs::create_dir_all(base.join("codey"));
+    let _ = std::fs::write(&path, include_str!("../assets/viewer.html"));
+    viewer::file_url(&path.to_string_lossy())
+}
+
+fn user_name() -> String {
+    let real = glib::real_name().to_string_lossy().into_owned();
+    real.split_whitespace()
+        .next()
+        .filter(|n| !n.is_empty() && *n != "Unknown")
+        .map(str::to_string)
+        .unwrap_or_else(|| glib::user_name().to_string_lossy().into_owned())
+}
+
+async fn send(conn: gio::SocketConnection, reply: Value) {
+    let mut line = reply.to_string();
+    line.push('\n');
+    let _ = conn
+        .output_stream()
+        .write_all_future(line.into_bytes(), glib::Priority::DEFAULT)
+        .await;
+    let _ = conn.close_future(glib::Priority::DEFAULT).await;
+}
+
+fn reply_later(conn: gio::SocketConnection, reply: Value) {
+    glib::spawn_future_local(send(conn, reply));
+}
+
+impl App {
+    pub(crate) fn tab_by_uid(&self, uid: &str) -> Option<Rc<Tab>> {
+        self.tabs.borrow().iter().find(|t| t.uid == uid).cloned()
+    }
+
+    pub(crate) fn start_socket(self: &Rc<Self>) {
+        let path = ipc::socket_path();
+        let _ = std::fs::remove_file(&path);
+        let service = gio::SocketService::new();
+        let address = gio::UnixSocketAddress::new(&path);
+        if let Err(e) = service.add_address(
+            &address,
+            gio::SocketType::Stream,
+            gio::SocketProtocol::Default,
+            None::<&glib::Object>,
+        ) {
+            eprintln!("codey: cannot listen on {}: {e}", path.display());
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        service.connect_incoming(move |_, conn, _| {
+            let conn = conn.clone();
+            let weak = weak.clone();
+            glib::spawn_future_local(async move {
+                let input = gio::DataInputStream::new(&conn.input_stream());
+                let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await else {
+                    return;
+                };
+                let Some(app) = weak.upgrade() else { return };
+                let req: Value = serde_json::from_str(&line).unwrap_or_default();
+                if let Some(reply) = app.handle_request(&req, &conn) {
+                    send(conn, reply).await;
+                }
+            });
+            false
+        });
+        service.start();
+        *self.socket.borrow_mut() = Some(service);
+    }
+
+    fn handle_request(self: &Rc<Self>, req: &Value, conn: &gio::SocketConnection) -> Option<Value> {
+        let err = |e: String| Some(json!({ "ok": false, "error": e }));
+        let uid = req["tab"].as_str().unwrap_or_default();
+        let Some(tab) = self.tab_by_uid(uid) else {
+            return err(format!("no codey tab {uid}"));
+        };
+        match req["cmd"].as_str().unwrap_or_default() {
+            cmd @ ("show" | "watch") => {
+                let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
+                let live = cmd == "watch";
+                let added = {
+                    let mut store = self.ensure_store(&tab);
+                    store.add(&path, req["title"].as_str(), live)
+                };
+                match added {
+                    Ok(entry) => {
+                        if live {
+                            self.monitor(&tab, &entry);
+                        }
+                        self.js(&tab, &format!("codey.add({})", entry.to_js()));
+                        self.show_pane(&tab);
+                        Some(json!({ "ok": true, "n": entry.n, "id": entry.id }))
+                    }
+                    Err(e) => err(e),
+                }
+            }
+            "ask" => {
+                let question = req["question"].as_str().unwrap_or_default();
+                let options: Vec<(String, Option<String>)> = req["options"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|o| {
+                                (
+                                    o["label"].as_str().unwrap_or("?").to_string(),
+                                    o["path"].as_str().map(str::to_string),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if options.len() < 2 {
+                    return err("ask needs at least two options".into());
+                }
+                let id = self.ask_seq.get() + 1;
+                self.ask_seq.set(id);
+                let js_options: Vec<Value> = options
+                    .iter()
+                    .map(|(label, path)| json!({ "label": label, "url": path.as_deref().map(viewer::file_url) }))
+                    .collect();
+                self.pending_asks.borrow_mut().insert(
+                    id,
+                    PendingAsk { tab: tab.uid.clone(), conn: conn.clone(), labels: options.into_iter().map(|o| o.0).collect() },
+                );
+                self.js(&tab, &format!("codey.ask({})", json!({ "id": id, "question": question, "options": js_options })));
+                self.show_pane(&tab);
+                if self.view.selected_page().as_ref() != Some(&tab.page) {
+                    tab.page.set_needs_attention(true);
+                }
+                None
+            }
+            other => err(format!("unknown command {other}")),
+        }
+    }
+
+    pub(crate) fn cancel_asks(&self, uid: &str) {
+        let ids: Vec<u64> = self
+            .pending_asks
+            .borrow()
+            .iter()
+            .filter(|(_, a)| a.tab == uid)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(a) = self.pending_asks.borrow_mut().remove(&id) {
+                reply_later(a.conn, json!({ "ok": false, "error": "the codey tab was closed before the user answered" }));
+            }
+        }
+    }
+
+    fn ensure_store<'a>(&self, tab: &'a Rc<Tab>) -> std::cell::RefMut<'a, Store> {
+        if tab.store.borrow().is_none() {
+            let key = tab.record.borrow().media.clone().unwrap_or_else(viewer::new_key);
+            tab.record.borrow_mut().media = Some(key.clone());
+            *tab.store.borrow_mut() = Some(Store::open(&key));
+            self.save_if_changed();
+        }
+        std::cell::RefMut::map(tab.store.borrow_mut(), |s| s.as_mut().expect("store"))
+    }
+
+    pub(crate) fn load_store(&self, tab: &Rc<Tab>) {
+        let Some(key) = tab.record.borrow().media.clone() else { return };
+        let store = Store::open(&key);
+        let live: Vec<Entry> = store.entries.iter().filter(|e| e.live).cloned().collect();
+        *tab.store.borrow_mut() = Some(store);
+        for e in live {
+            self.monitor(tab, &e);
+        }
+    }
+
+    fn monitor(&self, tab: &Rc<Tab>, entry: &Entry) {
+        let file = gio::File::for_path(Path::new(entry.source.as_deref().unwrap_or(&entry.file)));
+        let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, None::<&gio::Cancellable>) else {
+            return;
+        };
+        let weak_tab = Rc::downgrade(tab);
+        let id = entry.id;
+        let pending = Rc::new(std::cell::Cell::new(false));
+        monitor.connect_changed(move |_, _, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::Deleted | gio::FileMonitorEvent::AttributeChanged | gio::FileMonitorEvent::PreUnmount
+            ) || pending.get()
+            {
+                return;
+            }
+            pending.set(true);
+            let weak_tab = weak_tab.clone();
+            let pending = pending.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                pending.set(false);
+                let Some(tab) = weak_tab.upgrade() else { return };
+                let bumped = tab.store.borrow_mut().as_mut().and_then(|s| s.bump(id));
+                if let Some(e) = bumped {
+                    tab_js(&tab, &format!("codey.update({})", e.to_js()));
+                }
+            });
+        });
+        tab.monitors.borrow_mut().push(monitor);
+    }
+
+    fn ensure_web(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
+        if let Some(w) = tab.web.borrow().as_ref() {
+            return w.clone();
+        }
+        let ucm = webkit::UserContentManager::new();
+        ucm.register_script_message_handler("codey", None);
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        ucm.connect_script_message_received(Some("codey"), move |_, value| {
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            let msg: Value = serde_json::from_str(&value.to_str()).unwrap_or_default();
+            app.on_viewer_message(&tab, &msg);
+        });
+        let settings = webkit::Settings::new();
+        settings.set_allow_file_access_from_file_urls(false);
+        settings.set_allow_universal_access_from_file_urls(false);
+        settings.set_enable_developer_extras(true);
+        settings.set_media_playback_requires_user_gesture(false);
+        let web = webkit::WebView::builder()
+            .user_content_manager(&ucm)
+            .settings(&settings)
+            .network_session(&self.offline_session())
+            .build();
+        web.set_hexpand(true);
+        web.set_vexpand(true);
+        web.load_uri(&self.viewer_uri);
+        tab.paned.set_end_child(Some(&web));
+        web.set_visible(false);
+        *tab.web.borrow_mut() = Some(web.clone());
+        web
+    }
+
+    fn offline_session(&self) -> webkit::NetworkSession {
+        if let Some(s) = self.web_session.borrow().as_ref() {
+            return s.clone();
+        }
+        let session = webkit::NetworkSession::new_ephemeral();
+        let dead_end = webkit::NetworkProxySettings::new(Some("http://127.0.0.1:9"), &[]);
+        session.set_proxy_settings(webkit::NetworkProxyMode::Custom, Some(&dead_end));
+        *self.web_session.borrow_mut() = Some(session.clone());
+        session
+    }
+
+    fn on_viewer_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
+        let kind = msg["type"].as_str().unwrap_or_default();
+        if std::env::var_os("CODEY_DEBUG").is_some() {
+            eprintln!("codey viewer message: {msg}");
+        }
+        if kind != "ready" && msg["token"].as_str() != Some(tab.web_token.as_str()) {
+            return;
+        }
+        match kind {
+            "ready" => {
+                tab.web_ready.set(true);
+                run_js(tab, &format!("codey.token = {}", Value::String(tab.web_token.clone())));
+                let entries: Vec<Value> = tab
+                    .store
+                    .borrow()
+                    .as_ref()
+                    .map(|s| s.entries.iter().map(Entry::to_js).collect())
+                    .unwrap_or_default();
+                let queued: Vec<String> = tab.js_queue.borrow_mut().drain(..).collect();
+                run_js(tab, &format!("codey.reset({})", Value::Array(entries)));
+                for q in queued.into_iter().filter(|q| !q.starts_with("codey.add(") && !q.starts_with("codey.update(")) {
+                    run_js(tab, &q);
+                }
+            }
+            "note" => {
+                let id = msg["id"].as_u64().unwrap_or_default();
+                let region: Option<Region> = serde_json::from_value(msg["region"].clone()).ok();
+                let text = msg["text"].as_str().unwrap_or_default().to_string();
+                let entry = tab
+                    .store
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|s| s.set_note(id, Note { region: region.clone(), text: text.clone() }));
+                let Some(entry) = entry else { return };
+                let place = region
+                    .map(|r| format!(" (region x {}, y {}, {}×{} px)", r.x, r.y, r.w, r.h))
+                    .unwrap_or_default();
+                let file = entry.source.clone().unwrap_or(entry.file.clone());
+                let note = format!(
+                    "[codey] {} on #{} \"{}\"{place}: {text}  (file: {file}; snapshot: {})",
+                    user_name(),
+                    entry.n,
+                    entry.title,
+                    entry.file
+                );
+                tab.notes.borrow_mut().push(note);
+                self.deliver_notes(tab);
+            }
+            "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
+            "answer" => {
+                let id = msg["ask"].as_u64().unwrap_or_default();
+                let index = msg["index"].as_u64().unwrap_or_default() as usize;
+                if let Some(a) = self.pending_asks.borrow_mut().remove(&id) {
+                    let label = a.labels.get(index).cloned().unwrap_or_default();
+                    reply_later(a.conn, json!({ "ok": true, "index": index, "label": label }));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn deliver_notes(&self, tab: &Rc<Tab>) {
+        let waiting = tab.notes.borrow().len();
+        if waiting == 0 {
+            return;
+        }
+        if !tab.running.get() || tab.was_busy.get() || tab.record.borrow().session_id.is_none() || tab.prompt_dirty.get() {
+            let why = if tab.prompt_dirty.get() { "prompt" } else { "busy" };
+            tab_js(tab, &format!("codey.queued({waiting}, '{why}')"));
+            return;
+        }
+        self.send_notes(tab, true);
+    }
+
+    fn send_notes(&self, tab: &Rc<Tab>, submit: bool) {
+        if !tab.running.get() {
+            return;
+        }
+        let notes: Vec<String> = tab.notes.borrow_mut().drain(..).collect();
+        if notes.is_empty() {
+            return;
+        }
+        let text = notes.join("\n");
+        tab.term.feed_child(b"\x1b[200~");
+        tab.term.feed_child(text.as_bytes());
+        tab.term.feed_child(b"\x1b[201~");
+        if submit {
+            let term = tab.term.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || term.feed_child(b"\r"));
+            tab.prompt_dirty.set(false);
+        } else {
+            tab.prompt_dirty.set(true);
+        }
+        tab_js(tab, "codey.queued(0, '')");
+    }
+
+    fn js(self: &Rc<Self>, tab: &Rc<Tab>, script: &str) {
+        self.ensure_web(tab);
+        tab_js(tab, script);
+    }
+
+    pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let web = self.ensure_web(tab);
+        if !web.is_visible() {
+            web.set_visible(true);
+            let width = tab.paned.width();
+            tab.paned.set_position(if width > 0 { (width as f64 * 0.45) as i32 } else { 560 });
+        }
+    }
+
+    pub(crate) fn toggle_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let visible = tab.web.borrow().as_ref().is_some_and(|w| w.is_visible());
+        if visible {
+            if let Some(w) = tab.web.borrow().as_ref() {
+                w.set_visible(false);
+            }
+            tab.term.grab_focus();
+        } else {
+            if tab.store.borrow().is_none() {
+                self.load_store(tab);
+            }
+            self.show_pane(tab);
+        }
+    }
+}
+
+fn run_js(tab: &Tab, script: &str) {
+    if let Some(w) = tab.web.borrow().as_ref() {
+        w.evaluate_javascript(script, None, None, None::<&gio::Cancellable>, |_| {});
+    }
+}
+
+fn tab_js(tab: &Tab, script: &str) {
+    if tab.web_ready.get() {
+        run_js(tab, script);
+    } else {
+        tab.js_queue.borrow_mut().push(script.to_string());
+    }
+}

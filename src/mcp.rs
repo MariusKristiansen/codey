@@ -1,0 +1,123 @@
+use crate::ipc;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+
+fn tools() -> Value {
+    json!([
+        {
+            "name": "show",
+            "description": "Show a file in the user's codey viewer pane, next to this terminal: image, video, HTML, PDF, Markdown or text. Call it every time you render or produce something visual, so the user can follow along instead of waiting. Each call adds an entry to the pane's history (the file is snapshotted, so overwriting it later is fine). The user can mark regions and send you notes about an entry; those arrive in your prompt as \"[codey] Rolf on #N ...\".",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the file to show" },
+                    "title": { "type": "string", "description": "Short label for the history strip, e.g. \"pass 3: AO 0.5\"" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "watch",
+            "description": "Show a file in the codey viewer pane and reload it whenever it changes on disk. Use for render loops that keep overwriting the same output file. Not snapshotted: the entry always shows the file's current contents.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the file to watch" },
+                    "title": { "type": "string", "description": "Short label for the history strip" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "ask",
+            "description": "Ask the user to choose between options in the codey viewer pane and wait for the answer. Use it when there is a real choice that is the user's to make (a look, a variant, a direction), ideally with an image per option. Blocks until the user clicks; returns the chosen label.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string" },
+                    "options": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string" },
+                                "image": { "type": "string", "description": "Optional absolute path of an image for this option" }
+                            },
+                            "required": ["label"]
+                        }
+                    }
+                },
+                "required": ["question", "options"]
+            }
+        }
+    ])
+}
+
+fn call(name: &str, args: &Value) -> Result<String, String> {
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str());
+    match name {
+        "show" | "watch" => {
+            let path = s("path").ok_or("path is required")?;
+            let reply = ipc::request(ipc::show_request(name, path, s("title")))?;
+            Ok(format!("Shown in the codey viewer as #{}.", reply["n"]))
+        }
+        "ask" => {
+            let question = s("question").ok_or("question is required")?;
+            let options: Vec<(String, Option<String>)> = args
+                .get("options")
+                .and_then(|o| o.as_array())
+                .ok_or("options are required")?
+                .iter()
+                .map(|o| {
+                    (
+                        o.get("label").and_then(|l| l.as_str()).unwrap_or("?").to_string(),
+                        o.get("image").and_then(|l| l.as_str()).map(str::to_string),
+                    )
+                })
+                .collect();
+            let reply = ipc::request(ipc::ask_request(question, &options))?;
+            Ok(format!("The user picked: {}", reply["label"].as_str().unwrap_or_default()))
+        }
+        _ => Err(format!("unknown tool {name}")),
+    }
+}
+
+fn respond(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+pub fn serve() {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(id) = msg.get("id").cloned() else { continue };
+        let method = msg["method"].as_str().unwrap_or_default();
+        let reply = match method {
+            "initialize" => respond(
+                &id,
+                json!({
+                    "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
+                }),
+            ),
+            "ping" => respond(&id, json!({})),
+            "tools/list" => respond(&id, json!({ "tools": tools() })),
+            "tools/call" => {
+                let name = msg["params"]["name"].as_str().unwrap_or_default();
+                let args = msg["params"].get("arguments").cloned().unwrap_or(json!({}));
+                match call(name, &args) {
+                    Ok(text) => respond(&id, json!({ "content": [{ "type": "text", "text": text }] })),
+                    Err(e) => respond(&id, json!({ "content": [{ "type": "text", "text": e }], "isError": true })),
+                }
+            }
+            _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("unknown method {method}") } }),
+        };
+        if writeln!(stdout, "{reply}").is_err() || stdout.flush().is_err() {
+            break;
+        }
+    }
+}

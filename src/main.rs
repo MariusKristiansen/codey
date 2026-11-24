@@ -1,10 +1,15 @@
 mod claude;
+mod ipc;
+mod mcp;
+mod pane;
 mod state;
+mod viewer;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use state::{Config, Saved, TabRecord};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use vte::prelude::*;
@@ -16,12 +21,22 @@ const PALETTE: [&str; 16] = [
 ];
 
 struct Tab {
+    uid: String,
     page: adw::TabPage,
     term: vte::Terminal,
+    paned: gtk::Paned,
     pid: Cell<i32>,
     running: Cell<bool>,
     record: RefCell<TabRecord>,
     was_busy: Cell<bool>,
+    web: RefCell<Option<webkit::WebView>>,
+    web_ready: Cell<bool>,
+    web_token: String,
+    js_queue: RefCell<Vec<String>>,
+    store: RefCell<Option<viewer::Store>>,
+    notes: RefCell<Vec<String>>,
+    prompt_dirty: Cell<bool>,
+    monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
 struct App {
@@ -33,6 +48,12 @@ struct App {
     shutting_down: Cell<bool>,
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
+    viewer_uri: String,
+    socket: RefCell<Option<gio::SocketService>>,
+    web_session: RefCell<Option<webkit::NetworkSession>>,
+    pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
+    ask_seq: Cell<u64>,
+    tab_seq: Cell<u64>,
 }
 
 fn shell() -> String {
@@ -94,6 +115,13 @@ impl App {
         }
         let mut cmd = vec!["exec".to_string(), "claude".to_string()];
         cmd.extend(record.args.iter().cloned());
+        let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "codey".into());
+        let socket = ipc::socket_path().to_string_lossy().into_owned();
+        let mcp = serde_json::json!({ "mcpServers": { "codey": {
+            "command": exe, "args": ["mcp"], "env": { "CODEY_TAB": tab.uid, "CODEY_SOCKET": socket }
+        } } });
+        cmd.push("--mcp-config".into());
+        cmd.push(mcp.to_string());
         if let Some(id) = record.session_id.as_deref().filter(|id| claude::has_transcript(id)) {
             cmd.push("--resume".into());
             cmd.push(id.to_string());
@@ -102,6 +130,9 @@ impl App {
         let sh = shell();
         let script = line.join(" ");
         let argv = [sh.as_str(), "-ic", script.as_str()];
+        let env_tab = format!("CODEY_TAB={}", tab.uid);
+        let env_socket = format!("CODEY_SOCKET={socket}");
+        let envv = [env_tab.as_str(), env_socket.as_str()];
         let cwd = if std::path::Path::new(&record.cwd).is_dir() { record.cwd.clone() } else { state::home_dir() };
         tab.running.set(true);
         let weak_tab = Rc::downgrade(tab);
@@ -109,7 +140,7 @@ impl App {
             vte::PtyFlags::DEFAULT,
             Some(&cwd),
             &argv,
-            &[],
+            &envv,
             glib::SpawnFlags::DEFAULT,
             || {},
             -1,
@@ -155,19 +186,40 @@ impl App {
             .child(&term)
             .build();
 
-        let page = self.view.append(&scrolled);
+        let paned = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .start_child(&scrolled)
+            .resize_start_child(true)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .wide_handle(true)
+            .build();
+        let page = self.view.append(&paned);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
 
+        let seq = self.tab_seq.get() + 1;
+        self.tab_seq.set(seq);
         let tab = Rc::new(Tab {
+            uid: format!("{}-{seq}", std::process::id()),
             page: page.clone(),
             term: term.clone(),
+            paned,
             pid: Cell::new(0),
             running: Cell::new(false),
             record: RefCell::new(record),
             was_busy: Cell::new(false),
+            web: RefCell::new(None),
+            web_ready: Cell::new(false),
+            web_token: viewer::new_key(),
+            js_queue: RefCell::new(Vec::new()),
+            store: RefCell::new(None),
+            notes: RefCell::new(Vec::new()),
+            prompt_dirty: Cell::new(false),
+            monitors: RefCell::new(Vec::new()),
         });
         self.tabs.borrow_mut().push(tab.clone());
+        self.load_store(&tab);
         self.spawn(&tab);
 
         let app = Rc::downgrade(self);
@@ -191,10 +243,19 @@ impl App {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let term_for_keys = term.clone();
+        let weak_tab = Rc::downgrade(&tab);
         keys.connect_key_pressed(move |_, key, _, mods| {
-            let shift_enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
-                && mods.contains(gdk::ModifierType::SHIFT_MASK)
-                && !mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift_enter = enter && shift && !ctrl;
+            if let Some(tab) = weak_tab.upgrade() {
+                if (enter && !shift) || (ctrl && matches!(key, gdk::Key::c | gdk::Key::C | gdk::Key::u | gdk::Key::U)) {
+                    tab.prompt_dirty.set(false);
+                } else if shift_enter || (!ctrl && key.to_unicode().is_some_and(|c| !c.is_control())) {
+                    tab.prompt_dirty.set(true);
+                }
+            }
             if shift_enter {
                 term_for_keys.feed_child(b"\x1b\r");
                 glib::Propagation::Stop
@@ -249,11 +310,13 @@ impl App {
             let Some(s) = sessions.values().find(|s| claude::is_descendant(s.pid, pid)) else {
                 continue;
             };
+            let media = tab.record.borrow().media.clone();
             *tab.record.borrow_mut() = TabRecord {
                 cwd: s.cwd.clone(),
                 session_id: Some(s.session_id.clone()),
                 args: s.args.clone(),
                 name: s.name.clone(),
+                media,
             };
             tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
             tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
@@ -263,6 +326,9 @@ impl App {
                 tab.page.set_needs_attention(true);
             }
             tab.was_busy.set(busy);
+            if !busy {
+                self.deliver_notes(tab);
+            }
         }
         self.save_if_changed();
     }
@@ -289,6 +355,7 @@ impl App {
                     session_id: Some(session_id.to_string()),
                     args: self.config.claude_args.clone(),
                     name: info.and_then(|i| i.title),
+                    media: None,
                 };
                 self.open_tab(record, true);
             }
@@ -370,6 +437,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .content(&toolbar)
         .build();
 
+    pane::open_sandbox();
     let app = Rc::new(App {
         window: window.clone(),
         view: view.clone(),
@@ -379,7 +447,14 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         shutting_down: Cell::new(false),
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
+        viewer_uri: pane::install_viewer_page(),
+        socket: RefCell::new(None),
+        web_session: RefCell::new(None),
+        pending_asks: RefCell::new(HashMap::new()),
+        ask_seq: Cell::new(0),
+        tab_seq: Cell::new(0),
     });
+    app.start_socket();
 
     add_action(&app, "new-tab", |app| {
         let record = TabRecord::new(app.current_cwd(), app.config.claude_args.clone());
@@ -402,7 +477,13 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     });
     add_action(&app, "paste", |app| {
         if let Some(t) = app.current_tab() {
+            t.prompt_dirty.set(true);
             t.term.paste_clipboard();
+        }
+    });
+    add_action(&app, "toggle-viewer", |app| {
+        if let Some(t) = app.current_tab() {
+            app.toggle_pane(&t);
         }
     });
     add_action(&app, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));
@@ -414,6 +495,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
     gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
     gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
+    gapp.set_accels_for_action("win.toggle-viewer", &["<Ctrl><Shift>p"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
@@ -422,6 +504,10 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     view.connect_close_page(move |view, page| {
         view.close_page_finish(page, true);
         if let Some(app) = weak.upgrade() {
+            let closed: Vec<String> = app.tabs.borrow().iter().filter(|t| &t.page == page).map(|t| t.uid.clone()).collect();
+            for uid in closed {
+                app.cancel_asks(&uid);
+            }
             app.tabs.borrow_mut().retain(|t| &t.page != page);
             if !app.quitting.get() {
                 app.save_if_changed();
@@ -574,12 +660,29 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
 
 fn usage() {
     println!(
-        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON"
+        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file in the viewer pane\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
     );
 }
 
 fn main() -> glib::ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match argv.first().map(String::as_str) {
+        Some("show" | "watch" | "ask") => {
+            return match ipc::cli(&argv) {
+                Ok(out) => {
+                    println!("{out}");
+                    glib::ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("codey: {e}");
+                    glib::ExitCode::FAILURE
+                }
+            };
+        }
+        Some("mcp") => {
+            mcp::serve();
+            return glib::ExitCode::SUCCESS;
+        }
         Some("--list-json") => {
             print_listing();
             return glib::ExitCode::SUCCESS;

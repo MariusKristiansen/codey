@@ -11,11 +11,13 @@ pub struct TabRecord {
     pub args: Vec<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub media: Option<String>,
 }
 
 impl TabRecord {
     pub fn new(cwd: String, args: Vec<String>) -> Self {
-        TabRecord { cwd, session_id: None, args, name: None }
+        TabRecord { cwd, session_id: None, args, name: None, media: None }
     }
 }
 

@@ -110,9 +110,9 @@ fn resume_args(pid: i32) -> Vec<String> {
             continue;
         }
         match a.as_str() {
-            "-r" | "-resume" | "--resume" | "--session-id" | "-n" | "--name" => skip = true,
+            "-r" | "-resume" | "--resume" | "--session-id" | "-n" | "--name" | "--mcp-config" => skip = true,
             "-c" | "--continue" | "--fork-session" | "-p" | "--print" => {}
-            s if s.starts_with("--resume=") || s.starts_with("--session-id=") || s.starts_with("--name=") => {}
+            s if s.starts_with("--resume=") || s.starts_with("--session-id=") || s.starts_with("--name=") || s.starts_with("--mcp-config=") => {}
             s if is_uuid(s) => {}
             _ => out.push(a),
         }

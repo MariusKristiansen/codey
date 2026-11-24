@@ -1,0 +1,281 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+:root {
+  --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
+  --accent: #e8875f; --ok: #b5bd68; --warn: #f0c674; --blue: #81a2be;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; }
+button { font: inherit; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.bar .ttl { color: var(--fg); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
+.tb.on { background: var(--accent); border-color: var(--accent); color: #1b1e26; }
+.tb:disabled { opacity: .4; cursor: default; }
+.stage { position: relative; min-height: 0; display: grid; place-items: center; padding: 10px; overflow: hidden; }
+.empty { color: var(--dim); text-align: center; max-width: 34ch; }
+.media { position: relative; max-width: 100%; max-height: 100%; display: inline-block; line-height: 0; user-select: none; touch-action: none; }
+.media img, .media video { max-width: 100%; max-height: calc(100vh - 160px); display: block; border-radius: 4px; background: #000; }
+.frame { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 4px; }
+.cmp { position: relative; line-height: 0; user-select: none; touch-action: none; }
+.cmp img { max-width: 100%; max-height: calc(100vh - 160px); display: block; border-radius: 4px; }
+.cmp .b { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; clip-path: inset(0 0 0 50%); }
+.cmp .div { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #fff; transform: translateX(-1px); }
+.cmp .div::after { content: "⇆"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fff; color: #1b1e26; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; line-height: 1; }
+.tag { position: absolute; top: 6px; font: 600 11px monospace; background: rgba(0,0,0,.6); padding: 2px 6px; border-radius: 4px; line-height: 1.3; }
+.tag.a { left: 6px; } .tag.b { right: 6px; }
+.mark { position: absolute; border: 2px solid var(--warn); background: rgba(240,198,116,.12); border-radius: 3px; pointer-events: none; }
+.note { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; background: rgba(22,24,29,.95); padding: 8px; border-radius: 8px; border: 1px solid var(--line); z-index: 5; }
+.note input { flex: 1; min-width: 0; font: inherit; background: #282c34; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.ask { width: 100%; max-width: 900px; display: grid; gap: 12px; align-self: start; padding-top: 10px; }
+.ask h2 { font-size: 16px; margin: 0; }
+.ask small { color: var(--dim); }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.opt { background: var(--chrome); border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: grid; gap: 6px; cursor: pointer; color: var(--fg); text-align: left; }
+.opt img { width: 100%; border-radius: 4px; display: block; }
+.opt span { padding: 2px 4px 4px; }
+.opt:hover { border-color: var(--accent); }
+.opt.picked { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.queue { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #3a3220; color: var(--warn); font-size: 13px; border-top: 1px solid var(--line); }
+.queue[hidden] { display: none; }
+.queue span { flex: 1; }
+.strip { border-top: 1px solid var(--line); padding: 8px 10px; display: flex; gap: 8px; overflow-x: auto; min-height: 86px; align-items: start; }
+.strip .hint { color: var(--dim); font-size: 12px; align-self: center; }
+.th { flex: 0 0 auto; width: 92px; background: none; border: 2px solid transparent; border-radius: 6px; padding: 0; cursor: pointer; color: var(--dim); font: 11px/1.3 monospace; text-align: left; position: relative; }
+.th .pv { width: 100%; aspect-ratio: 4 / 3; display: grid; place-items: center; border-radius: 4px; overflow: hidden; background: #000; color: var(--dim); font-size: 10px; }
+.th .pv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.th span { display: block; padding: 3px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th.on { border-color: var(--accent); }
+.th.sel { border-color: var(--blue); }
+.th .badge { position: absolute; top: 3px; right: 4px; font-size: 11px; color: var(--warn); text-shadow: 0 0 3px #000; }
+.th .live { position: absolute; top: 3px; left: 4px; font-size: 9px; color: #1b1e26; background: var(--ok); border-radius: 3px; padding: 0 3px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="ttl" id="ttl">codey viewer</span>
+  <button class="tb" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
+  <button class="tb" id="cmpBtn" disabled title="Ctrl+click two thumbnails, then compare">Compare</button>
+</div>
+<div class="stage" id="stage"><div class="empty">Nothing shown yet. Claude puts renders here with <code>codey show</code>.</div></div>
+<div class="queue" id="queue" hidden><span id="queueText"></span><button class="tb" id="sendNow">Send now</button></div>
+<div class="strip" id="strip"><span class="hint">History: everything shown in this session lands here. Ctrl+click two to compare.</span></div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), strip = $('strip'), ttl = $('ttl'), noteBtn = $('noteBtn'), cmpBtn = $('cmpBtn');
+  let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null;
+
+  const post = msg => window.webkit?.messageHandlers?.codey?.postMessage(JSON.stringify({ ...msg, token: window.codey?.token }));
+  const byId = id => entries.find(e => e.id === id);
+  const visual = e => e && (e.kind === 'image' || e.kind === 'video');
+  const src = e => e.url + (e.url.includes('?') ? '&' : '?') + 'v=' + (e.version || 0);
+
+  function thumb(e) {
+    const b = document.createElement('button');
+    b.className = 'th'; b.dataset.id = e.id;
+    const pv = document.createElement('div'); pv.className = 'pv';
+    if (e.kind === 'image') { const i = document.createElement('img'); i.src = src(e); i.loading = 'lazy'; pv.appendChild(i); }
+    else pv.textContent = e.kind;
+    const s = document.createElement('span'); s.textContent = `#${e.n} ${e.title}`;
+    b.append(pv, s);
+    if (e.live) { const l = document.createElement('i'); l.className = 'live'; l.textContent = 'LIVE'; b.appendChild(l); }
+    if (e.note) { const n = document.createElement('i'); n.className = 'badge'; n.textContent = '✎'; b.appendChild(n); }
+    b.addEventListener('click', ev => {
+      if (ev.ctrlKey || ev.metaKey) {
+        sel = sel.includes(e.id) ? sel.filter(x => x !== e.id) : [...sel, e.id].slice(-2);
+        if (mode === 'compare' && sel.length === 2) showCompare(); else refresh();
+      } else show(e.id);
+    });
+    return b;
+  }
+
+  function renderStrip() {
+    strip.innerHTML = '';
+    if (!entries.length) { strip.innerHTML = '<span class="hint">History: everything shown in this session lands here. Ctrl+click two to compare.</span>'; return; }
+    entries.forEach(e => strip.appendChild(thumb(e)));
+    refresh();
+  }
+
+  function refresh() {
+    strip.querySelectorAll('.th').forEach(t => {
+      const id = +t.dataset.id;
+      t.classList.toggle('on', mode === 'view' && current === id);
+      t.classList.toggle('sel', sel.includes(id));
+    });
+    const two = sel.length === 2 && sel.every(id => byId(id)?.kind === 'image');
+    cmpBtn.disabled = !(two || mode === 'compare');
+    cmpBtn.classList.toggle('on', mode === 'compare');
+    cmpBtn.textContent = mode === 'compare' ? 'Close compare' : two ? `Compare #${byId(sel[0]).n} / #${byId(sel[1]).n}` : 'Compare';
+    noteBtn.disabled = mode !== 'view' || current === null;
+    noteBtn.textContent = visual(byId(current)) ? 'Mark' : 'Note';
+    noteBtn.classList.toggle('on', marking);
+  }
+
+  function show(id) {
+    const e = byId(id); if (!e) return;
+    mode = 'view'; marking = false; current = id;
+    ttl.textContent = `#${e.n} · ${e.title}`;
+    stage.innerHTML = '';
+    if (e.kind === 'image' || e.kind === 'video') {
+      const m = document.createElement('div'); m.className = 'media';
+      const el = document.createElement(e.kind === 'image' ? 'img' : 'video');
+      el.src = src(e);
+      if (e.kind === 'video') { el.controls = true; el.autoplay = true; el.loop = true; el.muted = true; }
+      m.appendChild(el);
+      if (e.note?.region) drawMark(m, el, e.note.region);
+      stage.appendChild(m);
+      setupMarking(m, el, e);
+    } else {
+      const f = document.createElement('iframe'); f.className = 'frame';
+      f.src = src(e);
+      stage.appendChild(f);
+    }
+    refresh();
+    strip.querySelector(`.th[data-id="${id}"]`)?.scrollIntoView({inline: 'nearest', block: 'nearest'});
+  }
+
+  function natural(el) {
+    return el.tagName === 'IMG' ? [el.naturalWidth, el.naturalHeight] : [el.videoWidth, el.videoHeight];
+  }
+
+  function drawMark(m, el, r) {
+    const place = () => {
+      const [nw, nh] = natural(el); if (!nw) return;
+      const k = el.clientWidth / nw;
+      const d = document.createElement('div'); d.className = 'mark';
+      Object.assign(d.style, { left: r.x * k + 'px', top: r.y * k + 'px', width: r.w * k + 'px', height: r.h * k + 'px' });
+      m.appendChild(d);
+    };
+    if (natural(el)[0]) place(); else el.addEventListener(el.tagName === 'IMG' ? 'load' : 'loadedmetadata', place, {once: true});
+  }
+
+  function setupMarking(m, el, e) {
+    let start = null, box = null;
+    m.addEventListener('pointerdown', ev => {
+      if (!marking) return;
+      ev.preventDefault();
+      const rect = el.getBoundingClientRect();
+      start = { x: ev.clientX - rect.left, y: ev.clientY - rect.top, rect };
+      m.querySelectorAll('.mark').forEach(n => n.remove());
+      stage.querySelectorAll('.note').forEach(n => n.remove());
+      box = document.createElement('div'); box.className = 'mark'; m.appendChild(box);
+      m.setPointerCapture(ev.pointerId);
+    });
+    m.addEventListener('pointermove', ev => {
+      if (!start) return;
+      const x = Math.max(0, Math.min(start.rect.width, ev.clientX - start.rect.left));
+      const y = Math.max(0, Math.min(start.rect.height, ev.clientY - start.rect.top));
+      Object.assign(box.style, { left: Math.min(x, start.x) + 'px', top: Math.min(y, start.y) + 'px', width: Math.abs(x - start.x) + 'px', height: Math.abs(y - start.y) + 'px' });
+    });
+    m.addEventListener('pointerup', () => {
+      if (!start) return;
+      const [nw] = natural(el);
+      const k = nw / start.rect.width;
+      const px = v => Math.round((parseFloat(v) || 0) * k);
+      const region = { x: px(box.style.left), y: px(box.style.top), w: Math.max(px(box.style.width), 1), h: Math.max(px(box.style.height), 1) };
+      start = null;
+      noteForm(e, region);
+    });
+  }
+
+  function noteForm(e, region) {
+    const f = document.createElement('form'); f.className = 'note';
+    f.innerHTML = '<input placeholder="Note for Claude…" autocomplete="off"><button class="tb on" type="submit">Send</button><button class="tb" type="button">Cancel</button>';
+    stage.appendChild(f);
+    const input = f.querySelector('input'); input.focus();
+    f.querySelector('button[type=button]').addEventListener('click', () => { marking = false; show(e.id); });
+    f.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const text = input.value.trim(); if (!text) return;
+      e.note = { region, text };
+      post({ type: 'note', id: e.id, n: e.n, title: e.title, region, text });
+      marking = false;
+      renderStrip(); show(e.id);
+    });
+  }
+
+  function showCompare() {
+    const [a, b] = sel.map(byId);
+    mode = 'compare'; marking = false;
+    ttl.textContent = `Compare #${a.n} ↔ #${b.n}`;
+    stage.innerHTML = '';
+    const c = document.createElement('div'); c.className = 'cmp';
+    c.innerHTML = `<img src="${src(a)}"><img class="b" src="${src(b)}"><div class="div"></div><span class="tag a">#${a.n}</span><span class="tag b">#${b.n}</span>`;
+    stage.appendChild(c);
+    const bi = c.querySelector('.b'), d = c.querySelector('.div');
+    let drag = false;
+    const set = x => { const r = c.getBoundingClientRect(); const p = Math.min(100, Math.max(0, (x - r.left) / r.width * 100)); bi.style.clipPath = `inset(0 0 0 ${p}%)`; d.style.left = p + '%'; };
+    c.addEventListener('pointerdown', ev => { drag = true; c.setPointerCapture(ev.pointerId); set(ev.clientX); });
+    c.addEventListener('pointermove', ev => drag && set(ev.clientX));
+    c.addEventListener('pointerup', () => drag = false);
+    refresh();
+  }
+
+  function showAsk(a) {
+    ask = a; mode = 'ask'; marking = false;
+    ttl.textContent = 'Claude is asking';
+    stage.innerHTML = '';
+    const w = document.createElement('div'); w.className = 'ask';
+    const h = document.createElement('h2'); h.textContent = a.question;
+    const s = document.createElement('small'); s.textContent = 'Claude is waiting for your answer.';
+    const grid = document.createElement('div'); grid.className = 'opts';
+    a.options.forEach((o, i) => {
+      const b = document.createElement('button'); b.className = 'opt';
+      if (o.url) { const im = document.createElement('img'); im.src = o.url; b.appendChild(im); }
+      const l = document.createElement('span'); l.textContent = o.label; b.appendChild(l);
+      b.addEventListener('click', () => {
+        if (!ask || ask.id !== a.id) return;
+        b.classList.add('picked');
+        post({ type: 'answer', ask: a.id, index: i });
+        ask = null;
+        s.textContent = `You picked: ${o.label}`;
+      });
+      grid.appendChild(b);
+    });
+    w.append(h, s, grid);
+    stage.appendChild(w);
+    refresh();
+  }
+
+  noteBtn.addEventListener('click', () => {
+    const e = byId(current); if (!e || mode !== 'view') return;
+    if (visual(e)) { marking = !marking; ttl.textContent = marking ? 'Drag a box on the render' : `#${e.n} · ${e.title}`; refresh(); }
+    else noteForm(e, null);
+  });
+  cmpBtn.addEventListener('click', () => {
+    if (mode === 'compare') { sel = []; current !== null ? show(current) : refresh(); return; }
+    if (sel.length === 2) showCompare();
+  });
+
+  $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
+
+  window.codey = {
+    queued(n, why) {
+      $('queue').hidden = n === 0;
+      const what = n === 1 ? '1 note' : `${n} notes`;
+      $('queueText').textContent = why === 'prompt'
+        ? `${what} waiting until your prompt is empty (Enter or Ctrl+C clears it).`
+        : `${what} waiting until Claude is idle.`;
+    },
+    reset(list) { entries = list; sel = []; renderStrip(); if (!ask) { if (entries.length) show(entries[entries.length - 1].id); } },
+    add(e) { entries.push(e); renderStrip(); if (!ask) show(e.id); },
+    update(e) {
+      const i = entries.findIndex(x => x.id === e.id); if (i < 0) return;
+      entries[i] = { ...entries[i], ...e };
+      renderStrip();
+      if (mode === 'view' && current === e.id) show(e.id);
+    },
+    ask(a) { showAsk(a); },
+    askCancelled(id) { if (ask?.id === id) { ask = null; if (current !== null) show(current); else { stage.innerHTML = ''; mode = 'view'; refresh(); } } },
+  };
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

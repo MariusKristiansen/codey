@@ -1,0 +1,94 @@
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+pub fn socket_path() -> PathBuf {
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(dir).join("codey.sock")
+}
+
+fn client_socket() -> PathBuf {
+    std::env::var("CODEY_SOCKET").map(PathBuf::from).unwrap_or_else(|_| socket_path())
+}
+
+pub fn tab() -> Result<String, String> {
+    std::env::var("CODEY_TAB").map_err(|_| "CODEY_TAB is not set: run this inside a codey tab".to_string())
+}
+
+pub fn request(mut req: Value) -> Result<Value, String> {
+    req["tab"] = Value::String(tab()?);
+    let mut stream = UnixStream::connect(client_socket()).map_err(|e| format!("codey is not reachable: {e}"))?;
+    let mut line = req.to_string();
+    line.push('\n');
+    stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).map_err(|e| e.to_string())?;
+    let reply: Value = serde_json::from_str(&reply).map_err(|_| "codey closed the connection without answering".to_string())?;
+    if reply["ok"].as_bool() == Some(true) {
+        Ok(reply)
+    } else {
+        Err(reply["error"].as_str().unwrap_or("unknown error").to_string())
+    }
+}
+
+fn absolute(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+pub fn show_request(cmd: &str, path: &str, title: Option<&str>) -> Value {
+    json!({ "cmd": cmd, "path": absolute(path), "title": title })
+}
+
+pub fn ask_request(question: &str, options: &[(String, Option<String>)]) -> Value {
+    let options: Vec<Value> = options
+        .iter()
+        .map(|(label, image)| json!({ "label": label, "path": image.as_deref().map(absolute) }))
+        .collect();
+    json!({ "cmd": "ask", "question": question, "options": options })
+}
+
+fn usage() -> String {
+    "usage:\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+}
+
+pub fn cli(args: &[String]) -> Result<String, String> {
+    let cmd = args.first().map(String::as_str).unwrap_or_default();
+    match cmd {
+        "show" | "watch" => {
+            let mut path = None;
+            let mut title = None;
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                if a == "--title" {
+                    title = it.next().cloned();
+                } else if path.is_none() {
+                    path = Some(a.clone());
+                } else {
+                    return Err(usage());
+                }
+            }
+            let path = path.ok_or_else(usage)?;
+            let reply = request(show_request(cmd, &path, title.as_deref()))?;
+            Ok(format!("shown as #{}", reply["n"]))
+        }
+        "ask" => {
+            let question = args.get(1).ok_or_else(usage)?;
+            let options: Vec<(String, Option<String>)> = args[2..]
+                .iter()
+                .map(|o| match o.split_once("::") {
+                    Some((l, p)) => (l.to_string(), Some(p.to_string())),
+                    None => (o.clone(), None),
+                })
+                .collect();
+            if options.len() < 2 {
+                return Err(usage());
+            }
+            let reply = request(ask_request(question, &options))?;
+            Ok(reply["label"].as_str().unwrap_or_default().to_string())
+        }
+        _ => Err(usage()),
+    }
+}
