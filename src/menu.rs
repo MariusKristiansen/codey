@@ -20,8 +20,8 @@ fn ago(secs: u64) -> String {
 
 fn folder(path: &str) -> String {
     let home = state::home_dir();
-    if path == home {
-        "~".into()
+    if path == home || path.is_empty() {
+        String::new()
     } else if let Some(rest) = path.strip_prefix(&format!("{home}/")) {
         format!("~/{rest}")
     } else {
@@ -51,14 +51,16 @@ fn row(title: &str, detail: &str, extra: Option<&str>, snippet: Option<&str>) ->
         top.append(&e);
     }
     vbox.append(&top);
-    let d = gtk::Label::builder()
-        .label(detail)
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    d.add_css_class("dim-label");
-    d.add_css_class("caption");
-    vbox.append(&d);
+    if !detail.is_empty() {
+        let d = gtk::Label::builder()
+            .label(detail)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        d.add_css_class("dim-label");
+        d.add_css_class("caption");
+        vbox.append(&d);
+    }
     if let Some(s) = snippet {
         let sn = gtk::Label::builder()
             .label(s)
@@ -235,7 +237,11 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
                     rest.into_iter()
                         .take(if query.trim().is_empty() { 12 } else { 40 })
                 {
-                    let mut detail = vec![folder(h.cwd.as_deref().unwrap_or("")), ago(h.modified)];
+                    let mut detail: Vec<String> =
+                        [folder(h.cwd.as_deref().unwrap_or("")), ago(h.modified)]
+                            .into_iter()
+                            .filter(|d| !d.is_empty())
+                            .collect();
                     if deep_on && h.matches > 0 {
                         detail.push(format!(
                             "{} match{}",

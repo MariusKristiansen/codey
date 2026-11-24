@@ -96,7 +96,7 @@ function folder(path) {
         return '';
     const home = GLib.get_home_dir();
     if (path === home)
-        return '~';
+        return '';
     return path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
 }
 
