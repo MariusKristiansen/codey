@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=faner
+Comment=Terminal tabs for Claude Code sessions
+Exec=faner
+Icon=utilities-terminal
+Terminal=false
+Type=Application
+Categories=System;TerminalEmulator;
+StartupWMClass=io.github.faner
