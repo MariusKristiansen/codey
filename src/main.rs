@@ -176,6 +176,10 @@ impl App {
             cmd.push("--resume".into());
             cmd.push(id.to_string());
         }
+        let pending = tab.record.borrow_mut().pending_note.take();
+        if let Some(note) = pending {
+            cmd.push(note);
+        }
         let line: Vec<String> = cmd.iter().map(|a| quote(a)).collect();
         let sh = shell();
         let script = line.join(" ");
@@ -286,10 +290,6 @@ impl App {
         });
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
-        let pending = tab.record.borrow_mut().pending_note.take();
-        if let Some(note) = pending {
-            tab.notes.borrow_mut().push(note);
-        }
         if tab.record.borrow().pane_open
             && tab
                 .store

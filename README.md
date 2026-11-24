@@ -33,7 +33,7 @@ Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the con
 
 ## Restarting on a new build
 
-`codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), waits until every other tab's Claude is idle (a banner across the window names the busy tabs and has a Cancel button; `codey restart cancel` also drops it), then saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked gets a note typed into its prompt once Claude is idle and the prompt is empty (default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself.
+`codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), waits until every other tab's Claude is idle (a banner across the window names the busy tabs and has a Cancel button; `codey restart cancel` also drops it), then saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked is resumed with a note as its initial prompt (`claude --resume <id> "<note>"`, default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself. Claude runs it only after any startup dialog (like the folder-trust prompt in your home folder) is answered.
 
 ## The stage
 
