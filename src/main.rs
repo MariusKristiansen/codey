@@ -547,6 +547,7 @@ impl App {
     fn run_static_checks(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
+            glib::timeout_future_seconds(30).await;
             let Ok(findings) = gio::spawn_blocking(doctor::static_checks).await else {
                 return;
             };

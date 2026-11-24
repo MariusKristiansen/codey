@@ -107,9 +107,19 @@ impl App {
         let err = |e: String| Some(json!({ "ok": false, "error": e }));
         match req["cmd"].as_str().unwrap_or_default() {
             "doctor" => {
-                return Some(
-                    json!({ "ok": true, "report": crate::doctor::report(&self.all_findings()) }),
-                );
+                let weak = Rc::downgrade(self);
+                let conn = conn.clone();
+                glib::spawn_future_local(async move {
+                    let fresh = gio::spawn_blocking(crate::doctor::static_checks)
+                        .await
+                        .unwrap_or_default();
+                    let Some(app) = weak.upgrade() else { return };
+                    *app.findings.borrow_mut() = fresh;
+                    app.update_doctor_banner();
+                    let report = crate::doctor::report(&app.all_findings());
+                    send(conn, json!({ "ok": true, "report": report })).await;
+                });
+                return None;
             }
             "status" => {
                 let tabs: Vec<Value> = self
