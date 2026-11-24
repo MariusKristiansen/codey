@@ -54,6 +54,8 @@ struct App {
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
     ask_seq: Cell<u64>,
     tab_seq: Cell<u64>,
+    pane_button: gtk::ToggleButton,
+    syncing_button: Cell<bool>,
 }
 
 fn shell() -> String {
@@ -220,6 +222,9 @@ impl App {
         });
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
+        if tab.record.borrow().pane_open && tab.store.borrow().as_ref().is_some_and(|s| !s.entries.is_empty()) {
+            self.show_pane(&tab);
+        }
         self.spawn(&tab);
 
         let app = Rc::downgrade(self);
@@ -310,13 +315,17 @@ impl App {
             let Some(s) = sessions.values().find(|s| claude::is_descendant(s.pid, pid)) else {
                 continue;
             };
-            let media = tab.record.borrow().media.clone();
+            let (media, pane_open) = {
+                let r = tab.record.borrow();
+                (r.media.clone(), r.pane_open)
+            };
             *tab.record.borrow_mut() = TabRecord {
                 cwd: s.cwd.clone(),
                 session_id: Some(s.session_id.clone()),
                 args: s.args.clone(),
                 name: s.name.clone(),
                 media,
+                pane_open,
             };
             tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
             tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
@@ -356,6 +365,7 @@ impl App {
                     args: self.config.claude_args.clone(),
                     name: info.and_then(|i| i.title),
                     media: None,
+                    pane_open: false,
                 };
                 self.open_tab(record, true);
             }
@@ -423,6 +433,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     new_tab.set_tooltip_text(Some("New session (Ctrl+Shift+T)"));
     new_tab.set_action_name(Some("win.new-tab"));
     header.pack_start(&new_tab);
+    let pane_button = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-right-symbolic")
+        .tooltip_text("Show or hide the viewer pane (Ctrl+Shift+P)")
+        .build();
+    header.pack_end(&pane_button);
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
@@ -453,6 +468,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         pending_asks: RefCell::new(HashMap::new()),
         ask_seq: Cell::new(0),
         tab_seq: Cell::new(0),
+        pane_button: pane_button.clone(),
+        syncing_button: Cell::new(false),
+    });
+    let weak = Rc::downgrade(&app);
+    pane_button.connect_toggled(move |_| {
+        if let Some(app) = weak.upgrade()
+            && !app.syncing_button.get()
+            && let Some(t) = app.current_tab()
+        {
+            app.toggle_pane(&t);
+        }
     });
     app.start_socket();
 
@@ -526,6 +552,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             if let Some(t) = app.tab_for_page(&page) {
                 t.term.grab_focus();
             }
+            app.sync_pane_button();
             app.save_if_changed();
         }
     });

@@ -375,10 +375,26 @@ impl App {
 
     pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
         let web = self.ensure_web(tab);
+        if !tab.record.borrow().pane_open {
+            tab.record.borrow_mut().pane_open = true;
+            self.save_if_changed();
+        }
         if !web.is_visible() {
             web.set_visible(true);
             let width = tab.paned.width();
             tab.paned.set_position(if width > 0 { (width as f64 * 0.45) as i32 } else { 560 });
+        }
+        self.sync_pane_button();
+    }
+
+    pub(crate) fn sync_pane_button(&self) {
+        let open = self
+            .current_tab()
+            .is_some_and(|t| t.web.borrow().as_ref().is_some_and(|w| w.is_visible()));
+        if self.pane_button.is_active() != open {
+            self.syncing_button.set(true);
+            self.pane_button.set_active(open);
+            self.syncing_button.set(false);
         }
     }
 
@@ -388,6 +404,9 @@ impl App {
             if let Some(w) = tab.web.borrow().as_ref() {
                 w.set_visible(false);
             }
+            tab.record.borrow_mut().pane_open = false;
+            self.save_if_changed();
+            self.sync_pane_button();
             tab.term.grab_focus();
         } else {
             if tab.store.borrow().is_none() {

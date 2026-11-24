@@ -60,11 +60,11 @@ button { font: inherit; }
 <div class="bar">
   <span class="ttl" id="ttl">codey viewer</span>
   <button class="tb" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
-  <button class="tb" id="cmpBtn" disabled title="Ctrl+click two thumbnails, then compare">Compare</button>
+  <button class="tb" id="cmpBtn" disabled title="Compare this image with another one">Compare</button>
 </div>
 <div class="stage" id="stage"><div class="empty">Nothing shown yet. Claude puts renders here with <code>codey show</code>.</div></div>
 <div class="queue" id="queue" hidden><span id="queueText"></span><button class="tb" id="sendNow">Send now</button></div>
-<div class="strip" id="strip"><span class="hint">History: everything shown in this session lands here. Ctrl+click two to compare.</span></div>
+<div class="strip" id="strip"><span class="hint">History: everything shown in this session lands here.</span></div>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -90,6 +90,10 @@ button { font: inherit; }
       if (ev.ctrlKey || ev.metaKey) {
         sel = sel.includes(e.id) ? sel.filter(x => x !== e.id) : [...sel, e.id].slice(-2);
         if (mode === 'compare' && sel.length === 2) showCompare(); else refresh();
+      } else if (mode === 'pick') {
+        if (e.kind !== 'image' || e.id === current) return;
+        sel = [current, e.id];
+        showCompare();
       } else show(e.id);
     });
     return b;
@@ -97,7 +101,7 @@ button { font: inherit; }
 
   function renderStrip() {
     strip.innerHTML = '';
-    if (!entries.length) { strip.innerHTML = '<span class="hint">History: everything shown in this session lands here. Ctrl+click two to compare.</span>'; return; }
+    if (!entries.length) { strip.innerHTML = '<span class="hint">History: everything shown in this session lands here.</span>'; return; }
     entries.forEach(e => strip.appendChild(thumb(e)));
     refresh();
   }
@@ -109,9 +113,10 @@ button { font: inherit; }
       t.classList.toggle('sel', sel.includes(id));
     });
     const two = sel.length === 2 && sel.every(id => byId(id)?.kind === 'image');
-    cmpBtn.disabled = !(two || mode === 'compare');
-    cmpBtn.classList.toggle('on', mode === 'compare');
-    cmpBtn.textContent = mode === 'compare' ? 'Close compare' : two ? `Compare #${byId(sel[0]).n} / #${byId(sel[1]).n}` : 'Compare';
+    const canPick = mode === 'view' && byId(current)?.kind === 'image' && entries.filter(x => x.kind === 'image').length > 1;
+    cmpBtn.disabled = !(two || canPick || mode === 'compare' || mode === 'pick');
+    cmpBtn.classList.toggle('on', mode === 'compare' || mode === 'pick');
+    cmpBtn.textContent = mode === 'compare' ? 'Close compare' : mode === 'pick' ? 'Cancel' : two ? `Compare #${byId(sel[0]).n} / #${byId(sel[1]).n}` : 'Compare';
     noteBtn.disabled = mode !== 'view' || current === null;
     noteBtn.textContent = visual(byId(current)) ? 'Mark' : 'Note';
     noteBtn.classList.toggle('on', marking);
@@ -249,8 +254,13 @@ button { font: inherit; }
     else noteForm(e, null);
   });
   cmpBtn.addEventListener('click', () => {
-    if (mode === 'compare') { sel = []; current !== null ? show(current) : refresh(); return; }
-    if (sel.length === 2) showCompare();
+    if (mode === 'compare' || mode === 'pick') { sel = []; current !== null ? show(current) : refresh(); return; }
+    if (sel.length === 2 && sel.every(id => byId(id)?.kind === 'image')) { showCompare(); return; }
+    if (byId(current)?.kind === 'image') {
+      mode = 'pick'; marking = false;
+      ttl.textContent = `Click another image to compare with #${byId(current).n}`;
+      refresh();
+    }
   });
 
   $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
