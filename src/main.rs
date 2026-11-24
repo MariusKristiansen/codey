@@ -6,7 +6,7 @@ use gtk::{gdk, gio, glib};
 use state::{Config, Saved, TabRecord};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use vte::prelude::*;
 
 const APP_ID: &str = "io.github.faner";
@@ -18,12 +18,10 @@ const PALETTE: [&str; 16] = [
 struct Tab {
     page: adw::TabPage,
     term: vte::Terminal,
-    shell_pid: Cell<i32>,
-    started: Instant,
+    pid: Cell<i32>,
+    running: Cell<bool>,
     record: RefCell<TabRecord>,
-    claude_seen: Cell<bool>,
     was_busy: Cell<bool>,
-    claude_missing_since: Cell<Option<Instant>>,
 }
 
 struct App {
@@ -49,26 +47,12 @@ fn quote(s: &str) -> String {
     }
 }
 
-fn basename(path: &str) -> String {
-    if path == state::home_dir() {
-        return "~".into();
-    }
-    path.rsplit('/').find(|p| !p.is_empty()).unwrap_or("/").to_string()
-}
-
-fn claude_process_under(shell_pid: i32) -> bool {
-    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
-    dir.flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| *pid != shell_pid)
-        .any(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "claude")
-                && claude::is_descendant(pid, shell_pid)
-        })
-}
-
 fn rgba(hex: &str) -> gdk::RGBA {
     gdk::RGBA::parse(hex).unwrap_or(gdk::RGBA::BLACK)
+}
+
+fn title_for(record: &TabRecord) -> String {
+    record.name.clone().unwrap_or_else(|| "claude".into())
 }
 
 impl App {
@@ -82,14 +66,57 @@ impl App {
 
     fn current_cwd(&self) -> String {
         self.current_tab()
-            .map(|t| match t.shell_pid.get() {
-                0 => t.record.borrow().cwd().to_string(),
-                pid if matches!(*t.record.borrow(), TabRecord::Shell { .. }) => {
-                    claude::cwd_of(pid).unwrap_or_else(|| t.record.borrow().cwd().to_string())
-                }
-                _ => t.record.borrow().cwd().to_string(),
-            })
+            .map(|t| t.record.borrow().cwd.clone())
             .unwrap_or_else(state::home_dir)
+    }
+
+    fn ending(&self) -> bool {
+        self.quitting.get() || self.shutting_down.get() || state::system_stopping()
+    }
+
+    fn spawn(&self, tab: &Rc<Tab>) {
+        let record = tab.record.borrow().clone();
+        let mut cmd = vec!["exec".to_string(), "claude".to_string()];
+        cmd.extend(record.args.iter().cloned());
+        if let Some(id) = record.session_id.as_deref().filter(|id| claude::has_transcript(id)) {
+            cmd.push("--resume".into());
+            cmd.push(id.to_string());
+        }
+        let line: Vec<String> = cmd.iter().map(|a| quote(a)).collect();
+        let sh = shell();
+        let script = line.join(" ");
+        let argv = [sh.as_str(), "-ic", script.as_str()];
+        let cwd = if std::path::Path::new(&record.cwd).is_dir() { record.cwd.clone() } else { state::home_dir() };
+        tab.running.set(true);
+        let weak_tab = Rc::downgrade(tab);
+        tab.term.spawn_async(
+            vte::PtyFlags::DEFAULT,
+            Some(&cwd),
+            &argv,
+            &[],
+            glib::SpawnFlags::DEFAULT,
+            || {},
+            -1,
+            None::<&gio::Cancellable>,
+            move |res| match res {
+                Ok(pid) => {
+                    if let Some(t) = weak_tab.upgrade() {
+                        t.pid.set(pid.0);
+                    }
+                }
+                Err(e) => eprintln!("faner: spawn failed: {e}"),
+            },
+        );
+    }
+
+    fn restart(&self, tab: &Rc<Tab>) {
+        if tab.running.get() {
+            return;
+        }
+        tab.term.reset(true, true);
+        tab.page.set_title(&title_for(&tab.record.borrow()));
+        tab.page.set_indicator_icon(None::<&gio::Icon>);
+        self.spawn(tab);
     }
 
     fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
@@ -113,67 +140,35 @@ impl App {
             .build();
 
         let page = self.view.append(&scrolled);
-        page.set_title(&match &record {
-            TabRecord::Claude { name, .. } => name.clone().unwrap_or_else(|| "claude".into()),
-            TabRecord::Shell { cwd } => basename(cwd),
-        });
+        page.set_title(&title_for(&record));
+        page.set_tooltip(&record.cwd);
 
         let tab = Rc::new(Tab {
             page: page.clone(),
             term: term.clone(),
-            shell_pid: Cell::new(0),
-            started: Instant::now(),
-            record: RefCell::new(record.clone()),
-            claude_seen: Cell::new(false),
+            pid: Cell::new(0),
+            running: Cell::new(false),
+            record: RefCell::new(record),
             was_busy: Cell::new(false),
-            claude_missing_since: Cell::new(None),
         });
         self.tabs.borrow_mut().push(tab.clone());
-
-        let sh = shell();
-        let argv: Vec<String> = match &record {
-            TabRecord::Claude { session_id, args, .. } => {
-                let mut cmd = vec!["claude".to_string()];
-                cmd.extend(args.iter().cloned());
-                if let Some(id) = session_id.as_deref().filter(|id| claude::has_transcript(id)) {
-                    cmd.push("--resume".into());
-                    cmd.push(id.to_string());
-                }
-                let line: Vec<String> = cmd.iter().map(|a| quote(a)).collect();
-                vec![sh.clone(), "-ic".into(), format!("{}; exec {} -i", line.join(" "), quote(&sh))]
-            }
-            TabRecord::Shell { .. } => vec![sh.clone(), "-i".into()],
-        };
-        let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let cwd = record.cwd().to_string();
-        let cwd = if std::path::Path::new(&cwd).is_dir() { cwd } else { state::home_dir() };
-        let weak_tab = Rc::downgrade(&tab);
-        term.spawn_async(
-            vte::PtyFlags::DEFAULT,
-            Some(&cwd),
-            &argv_refs,
-            &[],
-            glib::SpawnFlags::DEFAULT,
-            || {},
-            -1,
-            None::<&gio::Cancellable>,
-            move |res| match res {
-                Ok(pid) => {
-                    if let Some(t) = weak_tab.upgrade() {
-                        t.shell_pid.set(pid.0);
-                    }
-                }
-                Err(e) => eprintln!("faner: spawn failed: {e}"),
-            },
-        );
+        self.spawn(&tab);
 
         let app = Rc::downgrade(self);
-        let page_for_exit = page.clone();
-        term.connect_child_exited(move |_, _| {
-            if let Some(app) = app.upgrade()
-                && !app.quitting.get()
-            {
-                app.view.close_page(&page_for_exit);
+        let weak_tab = Rc::downgrade(&tab);
+        term.connect_child_exited(move |term, status| {
+            let (Some(app), Some(tab)) = (app.upgrade(), weak_tab.upgrade()) else { return };
+            tab.running.set(false);
+            tab.pid.set(0);
+            tab.page.set_loading(false);
+            if app.ending() {
+                return;
+            }
+            if status == 0 {
+                app.view.close_page(&tab.page);
+            } else {
+                term.feed(format!("\r\n\x1b[2m[claude ended (status {status}). Ctrl+Shift+R restarts it, Ctrl+Shift+W closes the tab]\x1b[0m\r\n").as_bytes());
+                tab.page.set_indicator_icon(Some(&gio::ThemedIcon::new("dialog-warning-symbolic")));
             }
         });
 
@@ -231,49 +226,27 @@ impl App {
         let sessions = claude::live_sessions();
         let selected = self.view.selected_page();
         for tab in self.tabs.borrow().iter() {
-            let pid = tab.shell_pid.get();
+            let pid = tab.pid.get();
             if pid == 0 {
                 continue;
             }
-            let live = sessions.values().find(|s| claude::is_descendant(s.pid, pid));
-            if let Some(s) = live {
-                tab.claude_seen.set(true);
-                *tab.record.borrow_mut() = TabRecord::Claude {
-                    cwd: s.cwd.clone(),
-                    session_id: Some(s.session_id.clone()),
-                    args: s.args.clone(),
-                    name: s.name.clone(),
-                };
-                tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
-                tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
-                let busy = s.busy();
-                tab.page.set_loading(busy);
-                if tab.was_busy.get() && !busy && Some(&tab.page) != selected.as_ref() {
-                    tab.page.set_needs_attention(true);
-                }
-                tab.was_busy.set(busy);
-                tab.claude_missing_since.set(None);
+            let Some(s) = sessions.values().find(|s| claude::is_descendant(s.pid, pid)) else {
                 continue;
-            }
-            tab.page.set_loading(false);
-            tab.was_busy.set(false);
-            let is_shell = matches!(*tab.record.borrow(), TabRecord::Shell { .. });
-            let claude_gone = tab.claude_seen.get() || tab.started.elapsed() > Duration::from_secs(5);
-            let absent = !is_shell && claude_gone && !claude_process_under(pid);
-            if !absent {
-                tab.claude_missing_since.set(None);
-            }
-            let demote = absent && {
-                let since = tab.claude_missing_since.get().unwrap_or_else(Instant::now);
-                tab.claude_missing_since.set(Some(since));
-                since.elapsed() > Duration::from_secs(5) && !state::system_stopping()
             };
-            if is_shell || demote {
-                let cwd = claude::cwd_of(pid).unwrap_or_else(|| tab.record.borrow().cwd().to_string());
-                tab.page.set_title(&basename(&cwd));
-                tab.page.set_tooltip(&cwd);
-                *tab.record.borrow_mut() = TabRecord::Shell { cwd };
+            *tab.record.borrow_mut() = TabRecord {
+                cwd: s.cwd.clone(),
+                session_id: Some(s.session_id.clone()),
+                args: s.args.clone(),
+                name: s.name.clone(),
+            };
+            tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
+            tab.page.set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
+            let busy = s.busy();
+            tab.page.set_loading(busy);
+            if tab.was_busy.get() && !busy && Some(&tab.page) != selected.as_ref() {
+                tab.page.set_needs_attention(true);
             }
+            tab.was_busy.set(busy);
         }
         self.save_if_changed();
     }
@@ -328,14 +301,10 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let tab_bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(true).build();
 
     let header = adw::HeaderBar::new();
-    let new_claude = gtk::Button::from_icon_name("tab-new-symbolic");
-    new_claude.set_tooltip_text(Some("New Claude tab (Ctrl+Shift+T)"));
-    new_claude.set_action_name(Some("win.new-claude"));
-    let new_shell = gtk::Button::from_icon_name("utilities-terminal-symbolic");
-    new_shell.set_tooltip_text(Some("New shell tab (Ctrl+Shift+Enter)"));
-    new_shell.set_action_name(Some("win.new-shell"));
-    header.pack_start(&new_claude);
-    header.pack_start(&new_shell);
+    let new_tab = gtk::Button::from_icon_name("tab-new-symbolic");
+    new_tab.set_tooltip_text(Some("New session (Ctrl+Shift+T)"));
+    new_tab.set_action_name(Some("win.new-tab"));
+    header.pack_start(&new_tab);
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
@@ -361,21 +330,18 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         font_scale: Cell::new(1.0),
     });
 
-    add_action(&app, "new-claude", |app| {
-        let record = TabRecord::Claude {
-            cwd: app.current_cwd(),
-            session_id: None,
-            args: app.config.claude_args.clone(),
-            name: None,
-        };
+    add_action(&app, "new-tab", |app| {
+        let record = TabRecord::new(app.current_cwd(), app.config.claude_args.clone());
         app.open_tab(record, true);
-    });
-    add_action(&app, "new-shell", |app| {
-        app.open_tab(TabRecord::Shell { cwd: app.current_cwd() }, true);
     });
     add_action(&app, "close-tab", |app| {
         if let Some(page) = app.view.selected_page() {
             app.view.close_page(&page);
+        }
+    });
+    add_action(&app, "restart-tab", |app| {
+        if let Some(t) = app.current_tab() {
+            app.restart(&t);
         }
     });
     add_action(&app, "copy", |app| {
@@ -392,9 +358,9 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     add_action(&app, "zoom-out", |app| app.zoom(app.font_scale.get() - 0.1));
     add_action(&app, "zoom-reset", |app| app.zoom(1.0));
 
-    gapp.set_accels_for_action("win.new-claude", &["<Ctrl><Shift>t"]);
-    gapp.set_accels_for_action("win.new-shell", &["<Ctrl><Shift>Return"]);
+    gapp.set_accels_for_action("win.new-tab", &["<Ctrl><Shift>t"]);
     gapp.set_accels_for_action("win.close-tab", &["<Ctrl><Shift>w"]);
+    gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
     gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
     gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
@@ -441,13 +407,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let saved = state::load();
     *app.last_saved.borrow_mut() = saved.clone();
     if saved.tabs.is_empty() {
-        let record = TabRecord::Claude {
-            cwd: state::home_dir(),
-            session_id: None,
-            args: app.config.claude_args.clone(),
-            name: None,
-        };
-        app.open_tab(record, true);
+        app.open_tab(TabRecord::new(state::home_dir(), app.config.claude_args.clone()), true);
     } else {
         let tabs: Vec<Rc<Tab>> = saved.tabs.iter().map(|r| app.open_tab(r.clone(), false)).collect();
         if let Some(t) = tabs.get(saved.selected).or(tabs.first()) {

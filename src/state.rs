@@ -3,24 +3,19 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum TabRecord {
-    Claude {
-        cwd: String,
-        session_id: Option<String>,
-        args: Vec<String>,
-        name: Option<String>,
-    },
-    Shell {
-        cwd: String,
-    },
+pub struct TabRecord {
+    pub cwd: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 impl TabRecord {
-    pub fn cwd(&self) -> &str {
-        match self {
-            TabRecord::Claude { cwd, .. } | TabRecord::Shell { cwd } => cwd,
-        }
+    pub fn new(cwd: String, args: Vec<String>) -> Self {
+        TabRecord { cwd, session_id: None, args, name: None }
     }
 }
 
@@ -93,12 +88,8 @@ pub fn save(saved: &Saved) {
     }
 }
 
-fn claude_tabs(saved: &Saved) -> usize {
-    saved.tabs.iter().filter(|t| matches!(t, TabRecord::Claude { .. })).count()
-}
-
 pub fn save_with_history(previous: &Saved, next: &Saved) {
-    if claude_tabs(next) < claude_tabs(previous) {
+    if next.tabs.len() < previous.tabs.len() {
         let dir = state_path().with_file_name("history");
         let _ = fs::create_dir_all(&dir);
         let stamp = std::time::SystemTime::now()

@@ -64,12 +64,6 @@ pub fn is_descendant(mut pid: i32, ancestor: i32) -> bool {
     false
 }
 
-pub fn cwd_of(pid: i32) -> Option<String> {
-    fs::read_link(format!("/proc/{pid}/cwd"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
 fn is_uuid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
     parts.len() == 5
