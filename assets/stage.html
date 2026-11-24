@@ -354,7 +354,7 @@ button { font: inherit; }
         ? `${what} waiting until your prompt is empty (Enter or Ctrl+C clears it).`
         : `${what} waiting until Claude is idle.`;
     },
-    reset(list) { entries = list; sel = []; renderStrip(); if (entries.length) show(entries[entries.length - 1].id); },
+    reset(list) { entries = list; sel = []; renderStrip(); if (entries.length) showLatestOpen(null); },
     add(e) { entries.push(e); renderStrip(); show(e.id); },
     update(e) {
       const i = entries.findIndex(x => x.id === e.id); if (i < 0) return;
