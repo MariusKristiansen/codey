@@ -139,9 +139,14 @@ class SessionItem extends PopupMenu.PopupBaseMenuItem {
 
 class Chips {
     constructor() {
-        this.box = new St.BoxLayout({style: 'spacing: 6px; margin-left: 12px;', y_align: Clutter.ActorAlign.CENTER});
-        Main.panel._leftBox.add_child(this.box);
+        this.box = new St.BoxLayout({style: 'spacing: 6px; margin-right: 4px;', y_align: Clutter.ActorAlign.CENTER});
         this._key = '';
+    }
+
+    placeBefore(indicator) {
+        const container = indicator.container;
+        const parent = container.get_parent();
+        parent.insert_child_below(this.box, container);
     }
 
     update(data) {
@@ -362,6 +367,7 @@ export class Codey {
         this._chips = new Chips();
         this._indicator = new Indicator(data => this._chips?.update(data));
         Main.panel.addToStatusArea('codey', this._indicator);
+        this._chips.placeBefore(this._indicator);
     }
 
     destroy() {

@@ -29,7 +29,7 @@ Undocumented internals are only used to fill gaps:
 
 ## Tabs in the header and in the top bar
 
-codey's tabs sit in its header bar (no separate tab row). When they don't fit, scroll the tab bar with the mouse wheel, or use the ▾ at its end (Ctrl+Shift+A) for a list of all tabs with their status. The GNOME extension also shows them as chips in the screen's top bar, next to Activities: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
+codey's tabs sit in its header bar (no separate tab row). When they don't fit, scroll the tab bar with the mouse wheel, or use the ▾ at its end (Ctrl+Shift+A) for a list of all tabs with their status. The GNOME extension also shows them as chips in the screen's top bar, right next to codey's icon: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
 
 ## Sessions menu and search
 
