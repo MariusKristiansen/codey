@@ -20,7 +20,7 @@ fn instructions() -> String {
     let name = user_name();
     format!(
         "You are running inside codey, a terminal made for Claude Code sessions. {name} sees a pane called the stage next to this terminal, and it is the main way to show {name} your work.\n\
-        - Put every visual result on the stage as soon as you make it: renders, screenshots, plots, charts, generated images or video, HTML previews, diagrams, reports. Use `show` (it snapshots the file into the stage's history, so iterations stay comparable), or `watch` for a file a loop keeps overwriting. Do this for intermediate attempts too, so {name} can follow along instead of waiting for a final answer.\n\
+        - Put every visual result on the stage as soon as you make it: renders, screenshots, plots, charts, generated images or video, HTML previews, diagrams, reports. Use `show` (it snapshots the file into the stage's history, so iterations stay comparable), or `watch` for a file a loop keeps overwriting. {name} decides whether the stage is docked open; when it is closed, `show` appears as a toast by default: a small card in the top-right that fades after a few seconds. Toast intermediate results while you work so {name} can watch you work and follow along; give each a short `caption` saying what changed. Use `present: popup` only when you want {name} to actually look; `ask` opens the stage as a pop-up by itself and keeps it until answered. Use `present: quiet` for things that only belong in the history\n\
         - Don't describe an image or page in words when {name} can look at it on the stage. Show it, then say briefly what changed or what to look at.\n\
         - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself.\n\
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
@@ -39,7 +39,9 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Absolute path of the file to show" },
-                    "title": { "type": "string", "description": "Short label for the history strip, e.g. \"pass 3: AO 0.5\"" }
+                    "title": { "type": "string", "description": "Short label for the history strip, e.g. \"pass 3: AO 0.5\"" },
+                    "present": { "type": "string", "enum": ["toast", "popup", "quiet"], "description": "How to present it when the user's docked stage is closed: toast (default) = a small card in the top-right that fades after a few seconds, for intermediate results while you work; popup = open the stage as a panel over the terminal for ~20 s, when you want the user to look; quiet = history only. Ignored when the stage is docked open." },
+                    "caption": { "type": "string", "description": "One short line for the toast, e.g. what changed in this iteration" }
                 },
                 "required": ["path"]
             }
@@ -51,7 +53,9 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Absolute path of the file to watch" },
-                    "title": { "type": "string", "description": "Short label for the history strip" }
+                    "title": { "type": "string", "description": "Short label for the history strip" },
+                    "present": { "type": "string", "enum": ["toast", "popup", "quiet"], "description": "As for show" },
+                    "caption": { "type": "string", "description": "One short line for the toast" }
                 },
                 "required": ["path"]
             }
@@ -92,7 +96,7 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
     match name {
         "show" | "watch" => {
             let path = s("path").ok_or("path is required")?;
-            let reply = ipc::request(ipc::show_request(name, path, s("title")))?;
+            let reply = ipc::request(ipc::show_request(name, path, s("title"), s("present"), s("caption")))?;
             Ok(format!("Shown on the codey stage as #{}.", reply["n"]))
         }
         "ask" => {

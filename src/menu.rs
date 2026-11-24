@@ -13,6 +13,8 @@ const CSS: &str = "
 .codey-pill.attn { background-color: alpha(#e8875f, 0.25); }
 .codey-menu-heading { margin: 12px 6px 6px 6px; }
 .codey-menu-empty { margin: 18px; }
+.codey-popup { background-color: @window_bg_color; border-radius: 12px; border: 1px solid alpha(currentColor, 0.12); box-shadow: 0 10px 32px alpha(black, 0.45); }
+.codey-popup-header { padding: 4px 6px 4px 12px; }
 ";
 
 pub fn install_css(display: &gtk::gdk::Display) {

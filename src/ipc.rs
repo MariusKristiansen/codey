@@ -63,8 +63,8 @@ fn absolute(path: &str) -> String {
         .unwrap_or_else(|_| path.to_string())
 }
 
-pub fn show_request(cmd: &str, path: &str, title: Option<&str>) -> Value {
-    json!({ "cmd": cmd, "path": absolute(path), "title": title })
+pub fn show_request(cmd: &str, path: &str, title: Option<&str>, present: Option<&str>, caption: Option<&str>) -> Value {
+    json!({ "cmd": cmd, "path": absolute(path), "title": title, "present": present, "caption": caption })
 }
 
 pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: &[u64]) -> Value {
@@ -76,7 +76,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
 }
 
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T]\n  codey watch <file> [--title T]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
 }
 
 fn nearest_claude() -> Option<i32> {
@@ -129,10 +129,16 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         "show" | "watch" => {
             let mut path = None;
             let mut title = None;
+            let mut present = None;
+            let mut caption = None;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 if a == "--title" {
                     title = it.next().cloned();
+                } else if a == "--present" {
+                    present = it.next().cloned();
+                } else if a == "--caption" {
+                    caption = it.next().cloned();
                 } else if path.is_none() {
                     path = Some(a.clone());
                 } else {
@@ -140,7 +146,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 }
             }
             let path = path.ok_or_else(usage)?;
-            let reply = request(show_request(cmd, &path, title.as_deref()))?;
+            let reply = request(show_request(cmd, &path, title.as_deref(), present.as_deref(), caption.as_deref()))?;
             Ok(format!("shown as #{}", reply["n"]))
         }
         "ask" => {

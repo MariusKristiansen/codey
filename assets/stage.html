@@ -65,10 +65,8 @@ button { font: inherit; }
 .th.on { border-color: var(--accent); }
 .th.sel { border-color: var(--blue); }
 .th .badge { position: absolute; top: 3px; right: 4px; font-size: 11px; color: var(--warn); text-shadow: 0 0 3px #000; }
-.th-group { flex: 0 0 auto; align-self: center; background: var(--chrome); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
-.th-group:hover { color: var(--fg); }
-.th.th-decided { opacity: .55; }
-.th .decided { position: absolute; bottom: 20px; left: 3px; right: 3px; font-size: 10px; font-style: normal; color: #fff; background: rgba(61,122,20,.85); border-radius: 3px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th .stamp { position: absolute; top: 18px; left: 50%; transform: translateX(-50%) rotate(-14deg); font: 800 11px/1 system-ui, sans-serif; letter-spacing: .12em; color: #e5484d; border: 2px solid #e5484d; border-radius: 4px; padding: 3px 5px; background: rgba(0,0,0,.35); text-shadow: 0 0 2px rgba(0,0,0,.6); pointer-events: none; white-space: nowrap; }
+@media (prefers-color-scheme: light) { .th .stamp { background: rgba(255,255,255,.7); text-shadow: none; } }
 .th .live { position: absolute; top: 3px; left: 4px; font-size: 9px; color: #1b1e26; background: var(--ok); border-radius: 3px; padding: 0 3px; }
 </style>
 </head>
@@ -87,7 +85,7 @@ button { font: inherit; }
 (() => {
   const $ = id => document.getElementById(id);
   const stage = $('stage'), strip = $('strip'), ttl = $('ttl'), noteBtn = $('noteBtn'), cmpBtn = $('cmpBtn');
-  let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null, showDecided = false;
+  let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null;
 
   window.addEventListener('error', ev => post({ type: 'error', message: `${ev.message} (${ev.filename}:${ev.lineno})` }));
   window.addEventListener('unhandledrejection', ev => post({ type: 'error', message: `unhandled rejection: ${ev.reason}` }));
@@ -110,8 +108,8 @@ button { font: inherit; }
     if (e.live) { const l = document.createElement('i'); l.className = 'live'; l.textContent = 'LIVE'; b.appendChild(l); }
     if (e.note) { const n = document.createElement('i'); n.className = 'badge'; n.textContent = '✎'; b.appendChild(n); }
     if (e.decided) {
-      b.classList.add('th-decided');
-      const d = document.createElement('i'); d.className = 'decided'; d.textContent = `✓ ${e.decided}`; d.title = `Decided: ${e.decided}`; b.appendChild(d);
+      const st = document.createElement('i'); st.className = 'stamp'; st.textContent = 'DECIDED'; b.appendChild(st);
+      b.title = `Decided: ${e.decided}`;
     }
     b.addEventListener('click', ev => {
       if (ev.ctrlKey || ev.metaKey) {
@@ -128,21 +126,8 @@ button { font: inherit; }
 
   function renderStrip() {
     strip.innerHTML = '';
-    const decided = entries.filter(e => e.decided);
-    if (decided.length) {
-      const g = document.createElement('button');
-      g.className = 'th-group';
-      g.textContent = `${showDecided ? '▾' : '▸'} ${decided.length} decided`;
-      g.title = showDecided ? 'Hide decided entries' : 'Show decided entries';
-      g.addEventListener('click', () => { showDecided = !showDecided; renderStrip(); });
-      strip.appendChild(g);
-    }
     if (!entries.length) { strip.innerHTML = '<span class="hint">History: everything shown in this session lands here.</span>'; return; }
-    entries.filter(e => showDecided || !e.decided).forEach(e => strip.appendChild(thumb(e)));
-    if (!entries.some(e => !e.decided) && !showDecided && entries.length) {
-      const h = document.createElement('span'); h.className = 'hint'; h.textContent = 'Everything here is decided.';
-      strip.appendChild(h);
-    }
+    entries.forEach(e => strip.appendChild(thumb(e)));
     refresh();
   }
 
@@ -166,7 +151,7 @@ button { font: inherit; }
   function show(id) {
     const e = byId(id); if (!e) return;
     mode = 'view'; marking = false; current = id;
-    ttl.textContent = `#${e.n} · ${e.title}` + (e.oversize ? ' · not snapshotted, shows the current file' : '');
+    ttl.textContent = `#${e.n} · ${e.title}` + (e.decided ? ` · decided: ${e.decided}` : '') + (e.oversize ? ' · not snapshotted, shows the current file' : '');
     stage.innerHTML = '';
     if (e.expired) {
       const d = document.createElement('div'); d.className = 'empty';
@@ -284,17 +269,6 @@ button { font: inherit; }
     refresh();
   }
 
-  function showLatestOpen(answer) {
-    const open = entries.filter(e => !e.decided);
-    if (open.length) { show(open[open.length - 1].id); return; }
-    current = null; mode = 'view';
-    stage.innerHTML = '';
-    const d = document.createElement('div'); d.className = 'empty'; d.textContent = answer ? `Decided: ${answer}` : 'Nothing open on the stage.';
-    stage.appendChild(d);
-    ttl.textContent = answer ? `Decided: ${answer}` : 'Nothing open';
-    refresh();
-  }
-
   function showAsk(a) {
     ask = a;
     const aboutIds = (a.about && a.about.length)
@@ -316,11 +290,9 @@ button { font: inherit; }
         ask = null;
         s.textContent = `You picked: ${o.label}`;
         entries.forEach(e => { if (aboutIds.includes(e.id)) e.decided = o.label; });
-        setTimeout(() => {
-          if (!ask) panel.hidden = true;
-          renderStrip();
-          if (current === null || aboutIds.includes(current)) showLatestOpen(o.label);
-        }, 1200);
+        renderStrip();
+        if (current !== null && byId(current)) { const keep = current; show(keep); }
+        setTimeout(() => { if (!ask) panel.hidden = true; }, 1200);
       });
       grid.appendChild(b);
     });
@@ -354,7 +326,7 @@ button { font: inherit; }
         ? `${what} waiting until your prompt is empty (Enter or Ctrl+C clears it).`
         : `${what} waiting until Claude is idle.`;
     },
-    reset(list) { entries = list; sel = []; renderStrip(); if (entries.length) showLatestOpen(null); },
+    reset(list) { entries = list; sel = []; renderStrip(); if (entries.length) show(entries[entries.length - 1].id); },
     add(e) { entries.push(e); renderStrip(); show(e.id); },
     update(e) {
       const i = entries.findIndex(x => x.id === e.id); if (i < 0) return;
@@ -363,6 +335,7 @@ button { font: inherit; }
       if (mode === 'view' && current === e.id) show(e.id);
     },
     ask(a) { showAsk(a); },
+    select(id) { if (byId(id)) show(id); },
     askCancelled(id) {
       if (ask?.id !== id) return;
       ask = null;

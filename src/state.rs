@@ -15,6 +15,8 @@ pub struct TabRecord {
     pub media: Option<String>,
     #[serde(default)]
     pub pane_open: bool,
+    #[serde(default)]
+    pub quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,6 +32,7 @@ impl TabRecord {
             name: None,
             media: None,
             pane_open: false,
+            quiet: false,
             pending_note: None,
             transcript: None,
         }

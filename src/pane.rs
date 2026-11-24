@@ -170,7 +170,13 @@ impl App {
                             self.monitor(&tab, &entry);
                         }
                         self.js(&tab, &format!("codey.add({})", entry.to_js()));
-                        self.show_pane(&tab);
+                        if !self.docked(&tab) && !tab.record.borrow().quiet {
+                            match req["present"].as_str().unwrap_or("toast") {
+                                "quiet" => {}
+                                "popup" => self.open_popup(&tab, false),
+                                _ => self.toast(&tab, &entry, req["caption"].as_str()),
+                            }
+                        }
                         self.stage_gc();
                         Some(json!({ "ok": true, "n": entry.n, "id": entry.id }))
                     }
@@ -233,7 +239,9 @@ impl App {
                         json!({ "id": id, "question": question, "options": js_options, "about": req["about"] })
                     ),
                 );
-                self.show_pane(&tab);
+                if !self.docked(&tab) {
+                    self.open_popup(&tab, true);
+                }
                 if self.view.selected_page().as_ref() != Some(&tab.page) {
                     tab.page.set_needs_attention(true);
                 }
@@ -536,7 +544,7 @@ impl App {
         tab.monitors.borrow_mut().push(monitor);
     }
 
-    fn ensure_web(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
+    pub(crate) fn ensure_web(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
         if let Some(w) = tab.web.borrow().as_ref() {
             return w.clone();
         }
@@ -571,7 +579,7 @@ impl App {
         web
     }
 
-    fn offline_session(&self) -> webkit::NetworkSession {
+    pub(crate) fn offline_session(&self) -> webkit::NetworkSession {
         if let Some(s) = self.web_session.borrow().as_ref() {
             return s.clone();
         }
@@ -672,6 +680,7 @@ impl App {
                         a.conn,
                         json!({ "ok": true, "index": index, "label": label }),
                     );
+                    self.popup_answered(tab);
                 }
             }
             _ => {}
@@ -803,6 +812,7 @@ impl App {
     }
 
     pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
+        self.close_popup(tab);
         let web = self.ensure_web(tab);
         if !tab.record.borrow().pane_open {
             tab.record.borrow_mut().pane_open = true;
@@ -829,6 +839,11 @@ impl App {
             self.pane_button.set_active(open);
             self.syncing_button.set(false);
         }
+    }
+
+    pub(crate) fn stage_select(self: &Rc<Self>, tab: &Rc<Tab>, id: u64) {
+        self.ensure_web(tab);
+        tab_js(tab, &format!("codey.select({id})"));
     }
 
     pub(crate) fn toggle_pane(self: &Rc<Self>, tab: &Rc<Tab>) {

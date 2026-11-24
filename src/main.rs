@@ -1,5 +1,7 @@
 mod claude;
 mod doctor;
+mod fixedbox;
+mod float;
 mod ipc;
 mod mcp;
 mod menu;
@@ -52,6 +54,12 @@ struct Tab {
     hooks_seen: Cell<bool>,
     started: Cell<std::time::Instant>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
+    overlay: gtk::Overlay,
+    popup: RefCell<Option<float::Popup>>,
+    toasts: RefCell<Option<webkit::WebView>>,
+    toasts_ready: Cell<bool>,
+    toast_height: Cell<i32>,
+    toast_queue: RefCell<Vec<String>>,
 }
 
 struct App {
@@ -71,6 +79,8 @@ struct App {
     ask_seq: Cell<u64>,
     tab_seq: Cell<u64>,
     pane_button: gtk::ToggleButton,
+    quiet_button: gtk::ToggleButton,
+    toast_uri: String,
     syncing_button: Cell<bool>,
     stage_total: Cell<u64>,
     restart_from: RefCell<Option<String>>,
@@ -260,7 +270,8 @@ impl App {
             .shrink_end_child(false)
             .wide_handle(true)
             .build();
-        let page = self.view.append(&paned);
+        let overlay = gtk::Overlay::builder().child(&paned).build();
+        let page = self.view.append(&overlay);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
 
@@ -271,6 +282,12 @@ impl App {
             page: page.clone(),
             term: term.clone(),
             paned,
+            overlay,
+            popup: RefCell::new(None),
+            toasts: RefCell::new(None),
+            toasts_ready: Cell::new(false),
+            toast_height: Cell::new(0),
+            toast_queue: RefCell::new(Vec::new()),
             pid: Cell::new(0),
             running: Cell::new(false),
             record: RefCell::new(record),
@@ -601,6 +618,7 @@ impl App {
                     name: info.and_then(|i| i.title),
                     media: stage::find_by_session(session_id),
                     pane_open: false,
+                    quiet: false,
                     pending_note: None,
                     transcript: None,
                 };
@@ -680,6 +698,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .tooltip_text("Show or hide the stage (Ctrl+Shift+P)")
         .build();
     header.pack_end(&pane_button);
+    let quiet_button = gtk::ToggleButton::builder()
+        .icon_name("notifications-disabled-symbolic")
+        .tooltip_text(float::quiet_hint(false))
+        .build();
+    header.pack_end(&quiet_button);
     tab_bar.set_hexpand(true);
     header.set_title_widget(Some(&tab_bar));
     let tab_list = menu::tab_list(&view);
@@ -725,6 +748,8 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         ask_seq: Cell::new(0),
         tab_seq: Cell::new(0),
         pane_button: pane_button.clone(),
+        quiet_button: quiet_button.clone(),
+        toast_uri: float::install_toast_page(),
         syncing_button: Cell::new(false),
         stage_total: Cell::new(0),
         restart_from: RefCell::new(None),
@@ -780,6 +805,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     window.add_action(&tabs_action);
     gapp.set_accels_for_action("win.tab-list", &["<Ctrl><Shift>a"]);
     gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
+    let weak = Rc::downgrade(&app);
+    quiet_button.connect_toggled(move |b| {
+        b.set_tooltip_text(Some(float::quiet_hint(b.is_active())));
+        if let Some(app) = weak.upgrade()
+            && !app.syncing_button.get()
+            && let Some(t) = app.current_tab()
+        {
+            t.record.borrow_mut().quiet = b.is_active();
+            app.save_if_changed();
+        }
+    });
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {
         if let Some(app) = weak.upgrade()
@@ -900,6 +936,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
                 t.term.grab_focus();
             }
             app.sync_pane_button();
+            app.sync_quiet_button();
             app.save_if_changed();
         }
     });
