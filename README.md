@@ -27,7 +27,7 @@ Undocumented internals are only used to fill gaps:
 
 ## Sessions menu and search
 
-The list button next to New session (or Ctrl+Shift+F) opens the same menu as the GNOME extension: open tabs with status, recent sessions, and a search field. Plain search matches session names (your `/rename` name or Claude's title), folder and id. **Deep** searches what was said: your messages and Claude's replies, without tool output or system text, showing match counts and a snippet. Click a result to switch to its tab or open it. The extension's menu has the same field and a Deep switch. From a shell: `codey search [--deep] [--json] <words>`.
+The arrow on the New session button (or Ctrl+Shift+F) opens the same menu as the GNOME extension: open tabs with status, recent sessions, and a search field. Plain search matches session names (your `/rename` name or Claude's title), folder and id. **Deep** searches what was said: your messages and Claude's replies, without tool output or system text, showing match counts and a snippet. Click a result to switch to its tab or open it. The extension's menu has the same field and a Deep switch. From a shell: `codey search [--deep] [--json] <words>`.
 
 Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the conversation text of each session, updated incrementally (only new bytes are read) at startup and on every search. It mirrors Claude Code's session files: when Claude Code deletes a session (by default after ~30 days), its index entry is deleted on the next update.
 

@@ -90,7 +90,7 @@ fn heading(text: &str) -> gtk::ListBoxRow {
         .build()
 }
 
-pub fn build(app: &Rc<App>) -> gtk::MenuButton {
+pub fn build(app: &Rc<App>) -> adw::SplitButton {
     let entry = gtk::SearchEntry::builder()
         .placeholder_text("Search sessions")
         .hexpand(true)
@@ -132,9 +132,11 @@ pub fn build(app: &Rc<App>) -> gtk::MenuButton {
     content.append(&scroller);
     content.append(&new_session);
     let popover = gtk::Popover::builder().child(&content).build();
-    let button = gtk::MenuButton::builder()
-        .icon_name("view-list-symbolic")
-        .tooltip_text("Sessions: open tabs, recent, search (Ctrl+Shift+F)")
+    let button = adw::SplitButton::builder()
+        .icon_name("tab-new-symbolic")
+        .tooltip_text("New session (Ctrl+Shift+T)")
+        .dropdown_tooltip("Sessions: open tabs, recent, search (Ctrl+Shift+F)")
+        .action_name("win.new-tab")
         .popover(&popover)
         .build();
 

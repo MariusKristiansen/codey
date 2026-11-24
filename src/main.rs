@@ -672,10 +672,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .build();
 
     let header = adw::HeaderBar::new();
-    let new_tab = gtk::Button::from_icon_name("tab-new-symbolic");
-    new_tab.set_tooltip_text(Some("New session (Ctrl+Shift+T)"));
-    new_tab.set_action_name(Some("win.new-tab"));
-    header.pack_start(&new_tab);
     let pane_button = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
         .tooltip_text("Show or hide the stage (Ctrl+Shift+P)")
