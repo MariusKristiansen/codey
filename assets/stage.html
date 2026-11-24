@@ -13,6 +13,7 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; }
 button { font: inherit; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+.bar .brand { font: 700 11px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; }
 .bar .ttl { color: var(--fg); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
 .tb.on { background: var(--accent); border-color: var(--accent); color: #1b1e26; }
@@ -58,7 +59,8 @@ button { font: inherit; }
 </head>
 <body>
 <div class="bar">
-  <span class="ttl" id="ttl">codey viewer</span>
+  <span class="brand" title="The stage: Claude shows its work here">stage</span>
+  <span class="ttl" id="ttl">Nothing shown yet</span>
   <button class="tb" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
   <button class="tb" id="cmpBtn" disabled title="Compare this image with another one">Compare</button>
 </div>

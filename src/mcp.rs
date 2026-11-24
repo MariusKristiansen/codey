@@ -2,11 +2,32 @@ use crate::ipc;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
+fn user_name() -> String {
+    let real = gtk::glib::real_name().to_string_lossy().into_owned();
+    real.split_whitespace()
+        .next()
+        .filter(|n| !n.is_empty() && *n != "Unknown")
+        .map(str::to_string)
+        .unwrap_or_else(|| "the user".into())
+}
+
+fn instructions() -> String {
+    let name = user_name();
+    format!(
+        "You are running inside codey, a terminal made for Claude Code sessions. {name} sees a pane called the stage next to this terminal, and it is the main way to show {name} your work.\n\
+        - Put every visual result on the stage as soon as you make it: renders, screenshots, plots, charts, generated images or video, HTML previews, diagrams, reports. Use `show` (it snapshots the file into the stage's history, so iterations stay comparable), or `watch` for a file a loop keeps overwriting. Do this for intermediate attempts too, so {name} can follow along instead of waiting for a final answer.\n\
+        - Don't describe an image or page in words when {name} can look at it on the stage. Show it, then say briefly what changed or what to look at.\n\
+        - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself.\n\
+        - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
+        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool."
+    )
+}
+
 fn tools() -> Value {
     json!([
         {
             "name": "show",
-            "description": "Show a file in the user's codey viewer pane, next to this terminal: image, video, HTML, PDF, Markdown or text. Call it every time you render or produce something visual, so the user can follow along instead of waiting. Each call adds an entry to the pane's history (the file is snapshotted, so overwriting it later is fine). The user can mark regions and send you notes about an entry; those arrive in your prompt as \"[codey] Rolf on #N ...\".",
+            "description": "Show a file on the user's codey stage (a pane next to this terminal): image, video, HTML, PDF, Markdown or text. Call it every time you render or produce something visual, so the user can follow along instead of waiting. Each call adds an entry to the pane's history (the file is snapshotted, so overwriting it later is fine). The user can mark regions and send you notes about an entry; those arrive in your prompt starting with \"[codey]\".",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -18,7 +39,7 @@ fn tools() -> Value {
         },
         {
             "name": "watch",
-            "description": "Show a file in the codey viewer pane and reload it whenever it changes on disk. Use for render loops that keep overwriting the same output file. Not snapshotted: the entry always shows the file's current contents.",
+            "description": "Show a file on the codey stage and reload it whenever it changes on disk. Use for render loops that keep overwriting the same output file. Not snapshotted: the entry always shows the file's current contents.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -30,7 +51,7 @@ fn tools() -> Value {
         },
         {
             "name": "ask",
-            "description": "Ask the user to choose between options in the codey viewer pane and wait for the answer. Use it when there is a real choice that is the user's to make (a look, a variant, a direction), ideally with an image per option. Blocks until the user clicks; returns the chosen label.",
+            "description": "Ask the user to choose between options on the codey stage and wait for the answer. Use it when there is a real choice that is the user's to make (a look, a variant, a direction), ideally with an image per option. Blocks until the user clicks; returns the chosen label.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -60,7 +81,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
         "show" | "watch" => {
             let path = s("path").ok_or("path is required")?;
             let reply = ipc::request(ipc::show_request(name, path, s("title")))?;
-            Ok(format!("Shown in the codey viewer as #{}.", reply["n"]))
+            Ok(format!("Shown on the codey stage as #{}.", reply["n"]))
         }
         "ask" => {
             let question = s("question").ok_or("question is required")?;
@@ -101,6 +122,7 @@ pub fn serve() {
                 json!({
                     "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                     "capabilities": { "tools": {} },
+                    "instructions": instructions(),
                     "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
                 }),
             ),

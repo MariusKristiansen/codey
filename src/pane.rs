@@ -1,4 +1,4 @@
-use crate::viewer::{self, Entry, Note, Region, Store};
+use crate::stage::{self, Entry, Note, Region, Store};
 use crate::{App, Tab, ipc};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -16,7 +16,7 @@ pub struct PendingAsk {
 
 pub fn open_sandbox() {
     let Some(context) = webkit::WebContext::default() else { return };
-    let media = viewer::media_root();
+    let media = stage::media_root();
     let _ = std::fs::create_dir_all(&media);
     for path in [media, PathBuf::from("/tmp")] {
         if path.is_dir() {
@@ -25,14 +25,14 @@ pub fn open_sandbox() {
     }
 }
 
-pub fn install_viewer_page() -> String {
+pub fn install_stage_page() -> String {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
-    let path = base.join("codey/viewer.html");
+    let path = base.join("codey/stage.html");
     let _ = std::fs::create_dir_all(base.join("codey"));
-    let _ = std::fs::write(&path, include_str!("../assets/viewer.html"));
-    viewer::file_url(&path.to_string_lossy())
+    let _ = std::fs::write(&path, include_str!("../assets/stage.html"));
+    stage::file_url(&path.to_string_lossy())
 }
 
 fn user_name() -> String {
@@ -146,7 +146,7 @@ impl App {
                 self.ask_seq.set(id);
                 let js_options: Vec<Value> = options
                     .iter()
-                    .map(|(label, path)| json!({ "label": label, "url": path.as_deref().map(viewer::file_url) }))
+                    .map(|(label, path)| json!({ "label": label, "url": path.as_deref().map(stage::file_url) }))
                     .collect();
                 self.pending_asks.borrow_mut().insert(
                     id,
@@ -180,7 +180,7 @@ impl App {
 
     fn ensure_store<'a>(&self, tab: &'a Rc<Tab>) -> std::cell::RefMut<'a, Store> {
         if tab.store.borrow().is_none() {
-            let key = tab.record.borrow().media.clone().unwrap_or_else(viewer::new_key);
+            let key = tab.record.borrow().media.clone().unwrap_or_else(stage::new_key);
             tab.record.borrow_mut().media = Some(key.clone());
             *tab.store.borrow_mut() = Some(Store::open(&key));
             self.save_if_changed();
@@ -240,7 +240,7 @@ impl App {
         ucm.connect_script_message_received(Some("codey"), move |_, value| {
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             let msg: Value = serde_json::from_str(&value.to_str()).unwrap_or_default();
-            app.on_viewer_message(&tab, &msg);
+            app.on_stage_message(&tab, &msg);
         });
         let settings = webkit::Settings::new();
         settings.set_allow_file_access_from_file_urls(false);
@@ -254,7 +254,7 @@ impl App {
             .build();
         web.set_hexpand(true);
         web.set_vexpand(true);
-        web.load_uri(&self.viewer_uri);
+        web.load_uri(&self.stage_uri);
         tab.paned.set_end_child(Some(&web));
         web.set_visible(false);
         *tab.web.borrow_mut() = Some(web.clone());
@@ -272,10 +272,10 @@ impl App {
         session
     }
 
-    fn on_viewer_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
+    fn on_stage_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
         let kind = msg["type"].as_str().unwrap_or_default();
         if std::env::var_os("CODEY_DEBUG").is_some() {
-            eprintln!("codey viewer message: {msg}");
+            eprintln!("codey stage message: {msg}");
         }
         if kind != "ready" && msg["token"].as_str() != Some(tab.web_token.as_str()) {
             return;

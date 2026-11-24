@@ -3,7 +3,7 @@ mod ipc;
 mod mcp;
 mod pane;
 mod state;
-mod viewer;
+mod stage;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -33,7 +33,7 @@ struct Tab {
     web_ready: Cell<bool>,
     web_token: String,
     js_queue: RefCell<Vec<String>>,
-    store: RefCell<Option<viewer::Store>>,
+    store: RefCell<Option<stage::Store>>,
     notes: RefCell<Vec<String>>,
     prompt_dirty: Cell<bool>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
@@ -49,7 +49,7 @@ struct App {
     restoring: Cell<bool>,
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
-    viewer_uri: String,
+    stage_uri: String,
     socket: RefCell<Option<gio::SocketService>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
@@ -214,7 +214,7 @@ impl App {
             was_busy: Cell::new(false),
             web: RefCell::new(None),
             web_ready: Cell::new(false),
-            web_token: viewer::new_key(),
+            web_token: stage::new_key(),
             js_queue: RefCell::new(Vec::new()),
             store: RefCell::new(None),
             notes: RefCell::new(Vec::new()),
@@ -436,7 +436,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     header.pack_start(&new_tab);
     let pane_button = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
-        .tooltip_text("Show or hide the viewer pane (Ctrl+Shift+P)")
+        .tooltip_text("Show or hide the stage (Ctrl+Shift+P)")
         .build();
     header.pack_end(&pane_button);
 
@@ -464,7 +464,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         restoring: Cell::new(true),
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
-        viewer_uri: pane::install_viewer_page(),
+        stage_uri: pane::install_stage_page(),
         socket: RefCell::new(None),
         web_session: RefCell::new(None),
         pending_asks: RefCell::new(HashMap::new()),
@@ -509,7 +509,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             t.term.paste_clipboard();
         }
     });
-    add_action(&app, "toggle-viewer", |app| {
+    add_action(&app, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_pane(&t);
         }
@@ -523,7 +523,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
     gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
     gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
-    gapp.set_accels_for_action("win.toggle-viewer", &["<Ctrl><Shift>p"]);
+    gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
@@ -692,7 +692,7 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
 
 fn usage() {
     println!(
-        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file in the viewer pane\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
+        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON\n\nInside a codey tab:\n  codey show <file> [--title T]     show a file on the stage\n  codey watch <file> [--title T]    show it and reload on every change\n  codey ask <question> <opt> <opt>  ask the user to pick (opt: \"label\" or \"label::image.png\")"
     );
 }
 

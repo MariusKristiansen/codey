@@ -13,6 +13,19 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 
 Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files (internal, not a documented API).
 
+## The stage
+
+Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.
+
+- Claude puts things there with its `show`, `watch` and `ask` tools. codey starts every session with `--mcp-config` pointing at `codey mcp`, so sessions inside codey get these tools, plus instructions telling them to use the stage, and nothing else changes for sessions elsewhere. From Bash: `codey show <file> [--title T]`, `codey watch <file>`, `codey ask <question> <option> <option> ...` (option: `label` or `label::image.png`). Tabs carry `CODEY_TAB` and `CODEY_SOCKET` in their environment.
+- **History strip:** every `show` adds an entry. The file is snapshotted (videos copied), so an output that's later overwritten stays in the history. History is kept per tab across restarts, in `~/.local/state/codey/media/<key>/`. `watch` entries are marked LIVE and reload when the file changes.
+- **Mark:** on an image or video, press Mark, drag a box and write a note. Other entries get a plain note. The note goes into Claude's prompt as `[codey] <name> on #N "title" (region x, y, w×h px): text`, with the file paths. It's submitted only when Claude is idle and the prompt is empty; otherwise a banner shows it waiting, and Send now pastes it (pressing Enter only when the prompt is empty).
+- **Compare:** with an image showing, press Compare and click another image for a split slider. Ctrl+click two thumbnails also works.
+- **Ask:** Claude shows options (with images) and waits; your click is its answer.
+- The pane opens by itself when something is shown; the header button or Ctrl+Shift+P hides and shows it, and that's remembered per tab.
+- Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
+- `CODEY_DEBUG=1` logs every message the stage page sends.
+
 ## Keys
 
 | Key | Action |
@@ -21,6 +34,7 @@ Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files 
 | Ctrl+Shift+W | Close tab |
 | Ctrl+Shift+R | Restart an ended session |
 | Ctrl+Shift+C / V | Copy / paste |
+| Ctrl+Shift+P | Show or hide the stage |
 | Shift+Enter | Newline in the Claude prompt |
 | Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
@@ -39,7 +53,7 @@ Session data comes from Claude Code's own `~/.claude/sessions/<pid>.json` files 
 
 ## Build
 
-Needs `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev`.
+Needs `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libwebkitgtk-6.0-dev`.
 
 ```
 cargo install --path .
