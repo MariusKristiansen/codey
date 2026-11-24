@@ -107,7 +107,8 @@ const STATUS_COLOR = {busy: '#f0c674', attention: '#e8875f', idle: 'rgba(255,255
 const SessionItem = GObject.registerClass(
 class SessionItem extends PopupMenu.PopupBaseMenuItem {
     _init(title, detail, {status = null, current = false, pill = null, pillAttention = false} = {}) {
-        super._init({style: 'padding-top: 6px; padding-bottom: 6px;'});
+        super._init();
+        this.style = 'padding-top: 6px; padding-bottom: 6px;';
         if (status) {
             this.add_child(new St.Label({
                 text: '●',
@@ -230,6 +231,14 @@ class Indicator extends PanelMenu.Button {
     }
 
     async _refresh(rebuild) {
+        try {
+            await this._refreshInner(rebuild);
+        } catch (e) {
+            logError(e, 'codey: menu refresh failed');
+        }
+    }
+
+    async _refreshInner(rebuild) {
         try {
             this._data = await listing();
         } catch (e) {
