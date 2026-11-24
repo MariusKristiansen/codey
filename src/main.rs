@@ -482,18 +482,10 @@ impl App {
         let busy = match event {
             "UserPromptSubmit" => true,
             "Notification" => {
-                let kind = field("notification_type").unwrap_or_default();
-                let message = field("message").unwrap_or_default().to_lowercase();
-                let idle_reminder =
-                    kind == "idle_prompt" || message.contains("waiting for your input");
                 if !selected {
                     tab.page.set_needs_attention(true);
                 }
-                if idle_reminder {
-                    tab.was_busy.get()
-                } else {
-                    true
-                }
+                tab.was_busy.get()
             }
             "Stop" | "StopFailure" => {
                 if tab.was_busy.get() && !selected {

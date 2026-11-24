@@ -13,7 +13,7 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 
 ## How codey follows Claude Code
 
-codey starts every `claude` with `--settings` holding hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification`, `SessionEnd`) that run `codey hook <event>`. They are added to your own hooks, not instead of them. The hooks are the main source: session id (follows `/clear` and `/resume`), the folder the session started in, the transcript path, and busy / idle / waiting-for-you. A tab waiting on a permission prompt counts as busy, so notes never answer a prompt and restart waits for it. Notes are pasted, Enter follows 500 ms later, and Enter is repeated once if no `UserPromptSubmit` arrived.
+codey starts every `claude` with `--settings` holding hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification`, `SessionEnd`) that run `codey hook <event>`. They are added to your own hooks, not instead of them. The hooks are the main source: session id (follows `/clear` and `/resume`), the folder the session started in, the transcript path, and busy / idle / waiting-for-you. A permission prompt can only come mid-turn (between `UserPromptSubmit` and `Stop`), while the tab is already busy, so `Notification` never changes busy/idle; it only marks the tab for attention. That keeps a tab waiting on a prompt busy (notes never answer a prompt, restart waits for it) and an idle reminder idle, without reading the message text. Notes are pasted, Enter follows 500 ms later, and Enter is repeated once if no `UserPromptSubmit` arrived.
 
 Undocumented internals are only used to fill gaps:
 
