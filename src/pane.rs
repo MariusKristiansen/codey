@@ -87,6 +87,7 @@ impl App {
             let weak = weak.clone();
             glib::spawn_future_local(async move {
                 let input = gio::DataInputStream::new(&conn.input_stream());
+                input.set_close_base_stream(false);
                 let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await
                 else {
                     return;

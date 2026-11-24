@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root { --top: #000; --hdr: #303030; --tabrow: #262626; --win: #1e2128; --term: #282c34; --fg: #e6e6e6; --dim: #8d93a1; --accent: #e8875f; --ok: #b5bd68; --warn: #f0c674; }
+body { margin: 0; padding: 22px; background: #f2f2f2; font: 14px/1.4 system-ui, Cantarell, sans-serif; color: #222; }
+h2 { margin: 0 0 4px; font-size: 17px; }
+p { margin: 0 0 10px; color: #555; max-width: 70ch; }
+.option { margin-bottom: 34px; }
+.screen { width: 820px; max-width: 100%; border-radius: 10px; overflow: hidden; box-shadow: 0 8px 30px -12px rgba(0,0,0,.4); background: #3b4252; }
+.topbar { background: var(--top); color: #fff; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 12px; font-size: 13px; }
+.topbar .spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 9px; border-radius: 10px; background: #2a2a2a; color: #ddd; font-size: 12px; }
+.chip.active { background: #444; color: #fff; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.dot.busy { background: var(--warn); box-shadow: 0 0 0 2px rgba(240,198,116,.25); }
+.dot.attn { background: var(--accent); }
+.window { margin: 16px auto 18px; width: 720px; max-width: 94%; border-radius: 10px; overflow: hidden; background: var(--win); box-shadow: 0 6px 24px -8px rgba(0,0,0,.6); }
+.header { background: var(--hdr); height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--fg); }
+.btn { width: 28px; height: 26px; border-radius: 6px; background: #3a3a3a; display: grid; place-items: center; color: #ccc; font-size: 13px; }
+.title { flex: 1; text-align: center; color: var(--dim); font-weight: 600; font-size: 13px; }
+.ctl { display: flex; gap: 6px; } .ctl i { width: 12px; height: 12px; border-radius: 50%; background: #555; display: block; }
+.tabrow { background: var(--tabrow); display: flex; gap: 4px; padding: 0 8px 6px; }
+.tab { flex: 1; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--dim); font-size: 12px; }
+.tab.on { background: var(--win); color: var(--fg); }
+.header .tab { height: 28px; max-width: 170px; background: transparent; }
+.header .tab.on { background: #444; }
+.body { display: grid; grid-template-columns: 1fr 1fr; height: 150px; }
+.term { background: var(--term); padding: 10px; font: 11px/1.6 monospace; color: var(--dim); }
+.term b { color: var(--accent); font-weight: normal; }
+.stagepane { border-left: 1px solid #353a45; padding: 10px; color: var(--dim); font-size: 11px; }
+.stagepane span { color: var(--accent); border: 1px solid var(--accent); border-radius: 3px; padding: 1px 5px; font-weight: 700; letter-spacing: .1em; font-size: 10px; }
+.callout { position: relative; }
+.arrow { position: absolute; color: #d0342c; font-weight: 700; font-size: 13px; }
+.mark { outline: 2px dashed #d0342c; outline-offset: 2px; border-radius: 12px; }
+</style>
+
+<div class="option">
+  <h2>Option 1 · GNOME top bar</h2>
+  <p>Small chips in the <b>screen's</b> top bar, one per codey tab, with a status dot: yellow = working, orange = needs you, grey = idle. They're always visible, even when codey is hidden behind other windows or on another workspace. Click a chip to jump to that tab. codey's own tabs stay as they are.</p>
+  <div class="screen">
+    <div class="topbar">
+      <span>Activities</span>
+      <span class="spacer"></span>
+      <span class="mark" style="display:inline-flex;gap:6px">
+        <span class="chip active"><span class="dot busy"></span>mellon</span>
+        <span class="chip"><span class="dot attn"></span>gnist</span>
+        <span class="chip"><span class="dot"></span>core 5.x</span>
+      </span>
+      <span class="spacer"></span>
+      <span>◐ 🔊 12:05</span>
+    </div>
+    <div class="window">
+      <div class="header"><span class="btn">⊞▾</span><span class="title">codey</span><span class="btn">◧</span><span class="ctl"><i></i><i></i><i></i></span></div>
+      <div class="tabrow"><span class="tab on">mellon</span><span class="tab">gnist</span><span class="tab">core 5.x</span></div>
+      <div class="body"><div class="term"><b>❯</b> working on the icon…</div><div class="stagepane"><span>STAGE</span></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="option">
+  <h2>Option 2 · codey's header bar</h2>
+  <p>codey's tabs move <b>up into its own title bar</b>, like Chrome or Firefox. Nothing changes outside codey; the window just loses the separate tab row and gives that height to the terminal and the stage.</p>
+  <div class="screen">
+    <div class="topbar"><span>Activities</span><span class="spacer"></span><span>◐ 🔊 12:05</span></div>
+    <div class="window">
+      <div class="header">
+        <span class="btn">⊞▾</span>
+        <span class="mark" style="display:flex;gap:4px;flex:1">
+          <span class="tab on"><span class="dot busy"></span>mellon</span>
+          <span class="tab"><span class="dot attn"></span>gnist</span>
+          <span class="tab"><span class="dot"></span>core 5.x</span>
+        </span>
+        <span class="btn">◧</span><span class="ctl"><i></i><i></i><i></i></span>
+      </div>
+      <div class="body" style="height:184px"><div class="term"><b>❯</b> working on the icon…</div><div class="stagepane"><span>STAGE</span></div></div>
+    </div>
+  </div>
+</div>
+
+<p>Red dashed outline = where the tabs appear. Both can also be done together.</p>
