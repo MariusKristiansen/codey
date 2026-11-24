@@ -187,8 +187,7 @@ impl App {
             }
             "restart" => {
                 if req["note"].as_str() == Some("cancel") {
-                    let had = self.restart_from.borrow_mut().take().is_some();
-                    tab.record.borrow_mut().pending_note = None;
+                    let had = self.cancel_restart();
                     return Some(json!({ "ok": true, "busy": [], "cancelled": had }));
                 }
                 let note = req["note"]
@@ -267,11 +266,31 @@ impl App {
             .collect()
     }
 
+    pub(crate) fn cancel_restart(&self) -> bool {
+        let Some(from) = self.restart_from.borrow_mut().take() else { return false };
+        if let Some(tab) = self.tab_by_uid(&from) {
+            tab.record.borrow_mut().pending_note = None;
+        }
+        self.restart_banner.set_revealed(false);
+        true
+    }
+
     pub(crate) fn try_restart(&self) {
         let Some(from) = self.restart_from.borrow().clone() else { return };
-        if !self.busy_tabs(&from).is_empty() {
+        let busy = self.busy_tabs(&from);
+        if !busy.is_empty() {
+            self.restart_banner.set_title(&format!(
+                "codey restarts on the new build as soon as {} {} idle: {}",
+                if busy.len() == 1 { "this tab" } else { "these tabs" },
+                if busy.len() == 1 { "is" } else { "are" },
+                busy.join(", ")
+            ));
+            self.restart_banner.set_revealed(true);
             return;
         }
+        self.restart_banner.set_title("Restarting codey on the new build…");
+        self.restart_banner.set_button_label(None);
+        self.restart_banner.set_revealed(true);
         self.restart_from.borrow_mut().take();
         self.save_if_changed();
         crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);

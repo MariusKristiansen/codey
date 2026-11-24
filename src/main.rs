@@ -65,6 +65,7 @@ struct App {
     syncing_button: Cell<bool>,
     stage_total: Cell<u64>,
     restart_from: RefCell<Option<String>>,
+    restart_banner: adw::Banner,
 }
 
 fn shell() -> String {
@@ -459,8 +460,10 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .build();
     header.pack_end(&pane_button);
 
+    let restart_banner = adw::Banner::builder().button_label("Cancel").revealed(false).build();
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&restart_banner);
     toolbar.add_top_bar(&tab_bar);
     toolbar.set_content(Some(&view));
 
@@ -493,6 +496,13 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         syncing_button: Cell::new(false),
         stage_total: Cell::new(0),
         restart_from: RefCell::new(None),
+        restart_banner: restart_banner.clone(),
+    });
+    let weak = Rc::downgrade(&app);
+    restart_banner.connect_button_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.cancel_restart();
+        }
     });
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {
