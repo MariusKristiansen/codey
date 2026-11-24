@@ -664,7 +664,7 @@ fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
 }
 
 fn build(gapp: &adw::Application) -> Rc<App> {
-    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
     gtk::Window::set_default_icon_name(APP_ID);
 
     let view = adw::TabView::new();

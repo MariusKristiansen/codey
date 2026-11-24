@@ -230,7 +230,7 @@ impl App {
                     &tab,
                     &format!(
                         "codey.ask({})",
-                        json!({ "id": id, "question": question, "options": js_options })
+                        json!({ "id": id, "question": question, "options": js_options, "about": req["about"] })
                     ),
                 );
                 self.show_pane(&tab);
@@ -659,6 +659,15 @@ impl App {
                 let index = msg["index"].as_u64().unwrap_or_default() as usize;
                 if let Some(a) = self.pending_asks.borrow_mut().remove(&id) {
                     let label = a.labels.get(index).cloned().unwrap_or_default();
+                    let decided: Vec<u64> = msg["decided"]
+                        .as_array()
+                        .map(|d| d.iter().filter_map(|v| v.as_u64()).collect())
+                        .unwrap_or_default();
+                    if let Some(store) = tab.store.borrow_mut().as_mut() {
+                        for entry in decided {
+                            store.set_decided(entry, &label);
+                        }
+                    }
                     reply_later(
                         a.conn,
                         json!({ "ok": true, "index": index, "label": label }),

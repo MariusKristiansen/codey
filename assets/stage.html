@@ -6,7 +6,16 @@
 :root {
   --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
   --accent: #e8875f; --ok: #b5bd68; --warn: #f0c674; --blue: #81a2be;
+  --panel: #222a3a; --panel-line: #3a4a66; --panel-dim: #9fb3d6; --queue: #3a3220; --overlay: rgba(22,24,29,.95); --field: #282c34; --media: #000;
   color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f6f6f7; --chrome: #e8e8eb; --fg: #1b1e26; --dim: #5e6470; --line: #d4d6dc;
+    --accent: #c4552f; --ok: #3d7a14; --warn: #8a6500; --blue: #2a64a8;
+    --panel: #e3ebf7; --panel-line: #b9cbe6; --panel-dim: #44608a; --queue: #f7ecd2; --overlay: rgba(246,246,247,.96); --field: #fff; --media: #e8e8eb;
+    color-scheme: light;
+  }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -21,8 +30,8 @@ button { font: inherit; }
 .stage { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; padding: 10px; overflow: hidden; }
 .empty { color: var(--dim); text-align: center; max-width: 34ch; }
 .media { position: relative; max-width: 100%; max-height: 100%; display: inline-block; line-height: 0; user-select: none; touch-action: none; }
-.media img, .media video { max-width: 100%; max-height: calc(100vh - 160px); display: block; border-radius: 4px; background: #000; }
-.frame { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 4px; }
+.media img, .media video { max-width: 100%; max-height: calc(100vh - 160px); display: block; border-radius: 4px; background: var(--media); }
+.frame { width: 100%; height: 100%; border: 0; background: var(--bg); border-radius: 4px; }
 .cmp { position: relative; line-height: 0; user-select: none; touch-action: none; }
 .cmp img { max-width: 100%; max-height: calc(100vh - 160px); display: block; border-radius: 4px; }
 .cmp .b { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; clip-path: inset(0 0 0 50%); }
@@ -31,31 +40,35 @@ button { font: inherit; }
 .tag { position: absolute; top: 6px; font: 600 11px monospace; background: rgba(0,0,0,.6); padding: 2px 6px; border-radius: 4px; line-height: 1.3; }
 .tag.a { left: 6px; } .tag.b { right: 6px; }
 .mark { position: absolute; border: 2px solid var(--warn); background: rgba(240,198,116,.12); border-radius: 3px; pointer-events: none; }
-.note { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; background: rgba(22,24,29,.95); padding: 8px; border-radius: 8px; border: 1px solid var(--line); z-index: 5; }
-.note input { flex: 1; min-width: 0; font: inherit; background: #282c34; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-.askpanel { flex: 0 0 auto; max-height: 45vh; overflow: auto; padding: 10px 12px 12px; background: #222a3a; border-top: 1px solid #3a4a66; display: grid; gap: 8px; }
+.note { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 6px; background: var(--overlay); padding: 8px; border-radius: 8px; border: 1px solid var(--line); z-index: 5; }
+.note input { flex: 1; min-width: 0; font: inherit; background: var(--field); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.askpanel { flex: 0 0 auto; max-height: 45vh; overflow: auto; padding: 10px 12px 12px; background: var(--panel); border-top: 1px solid var(--panel-line); display: grid; gap: 8px; }
 .askpanel[hidden] { display: none; }
 .askpanel h2 { font-size: 15px; margin: 0; }
-.askpanel small { color: #9fb3d6; }
+.askpanel small { color: var(--panel-dim); }
 .opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { background: var(--chrome); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; color: var(--fg); font: inherit; }
 .opt.has-img { padding: 6px; width: 140px; }
 .opt img { width: 100%; border-radius: 4px; display: block; }
 .opt:hover { border-color: var(--accent); }
 .opt.picked { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
-.queue { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #3a3220; color: var(--warn); font-size: 13px; border-top: 1px solid var(--line); }
+.queue { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--queue); color: var(--warn); font-size: 13px; border-top: 1px solid var(--line); }
 .queue[hidden] { display: none; }
 .queue span { flex: 1; }
 .bar, .queue, .strip { flex: 0 0 auto; }
 .strip { border-top: 1px solid var(--line); padding: 8px 10px; display: flex; gap: 8px; overflow-x: auto; min-height: 86px; align-items: start; }
 .strip .hint { color: var(--dim); font-size: 12px; align-self: center; }
 .th { flex: 0 0 auto; width: 92px; background: none; border: 2px solid transparent; border-radius: 6px; padding: 0; cursor: pointer; color: var(--dim); font: 11px/1.3 monospace; text-align: left; position: relative; }
-.th .pv { width: 100%; aspect-ratio: 4 / 3; display: grid; place-items: center; border-radius: 4px; overflow: hidden; background: #000; color: var(--dim); font-size: 10px; }
+.th .pv { width: 100%; aspect-ratio: 4 / 3; display: grid; place-items: center; border-radius: 4px; overflow: hidden; background: var(--media); color: var(--dim); font-size: 10px; }
 .th .pv img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .th span { display: block; padding: 3px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .th.on { border-color: var(--accent); }
 .th.sel { border-color: var(--blue); }
 .th .badge { position: absolute; top: 3px; right: 4px; font-size: 11px; color: var(--warn); text-shadow: 0 0 3px #000; }
+.th-group { flex: 0 0 auto; align-self: center; background: var(--chrome); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.th-group:hover { color: var(--fg); }
+.th.th-decided { opacity: .55; }
+.th .decided { position: absolute; bottom: 20px; left: 3px; right: 3px; font-size: 10px; font-style: normal; color: #fff; background: rgba(61,122,20,.85); border-radius: 3px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .th .live { position: absolute; top: 3px; left: 4px; font-size: 9px; color: #1b1e26; background: var(--ok); border-radius: 3px; padding: 0 3px; }
 </style>
 </head>
@@ -74,7 +87,7 @@ button { font: inherit; }
 (() => {
   const $ = id => document.getElementById(id);
   const stage = $('stage'), strip = $('strip'), ttl = $('ttl'), noteBtn = $('noteBtn'), cmpBtn = $('cmpBtn');
-  let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null;
+  let entries = [], current = null, sel = [], mode = 'view', marking = false, ask = null, showDecided = false;
 
   window.addEventListener('error', ev => post({ type: 'error', message: `${ev.message} (${ev.filename}:${ev.lineno})` }));
   window.addEventListener('unhandledrejection', ev => post({ type: 'error', message: `unhandled rejection: ${ev.reason}` }));
@@ -96,6 +109,10 @@ button { font: inherit; }
     b.append(pv, s);
     if (e.live) { const l = document.createElement('i'); l.className = 'live'; l.textContent = 'LIVE'; b.appendChild(l); }
     if (e.note) { const n = document.createElement('i'); n.className = 'badge'; n.textContent = '✎'; b.appendChild(n); }
+    if (e.decided) {
+      b.classList.add('th-decided');
+      const d = document.createElement('i'); d.className = 'decided'; d.textContent = `✓ ${e.decided}`; d.title = `Decided: ${e.decided}`; b.appendChild(d);
+    }
     b.addEventListener('click', ev => {
       if (ev.ctrlKey || ev.metaKey) {
         sel = sel.includes(e.id) ? sel.filter(x => x !== e.id) : [...sel, e.id].slice(-2);
@@ -111,8 +128,21 @@ button { font: inherit; }
 
   function renderStrip() {
     strip.innerHTML = '';
+    const decided = entries.filter(e => e.decided);
+    if (decided.length) {
+      const g = document.createElement('button');
+      g.className = 'th-group';
+      g.textContent = `${showDecided ? '▾' : '▸'} ${decided.length} decided`;
+      g.title = showDecided ? 'Hide decided entries' : 'Show decided entries';
+      g.addEventListener('click', () => { showDecided = !showDecided; renderStrip(); });
+      strip.appendChild(g);
+    }
     if (!entries.length) { strip.innerHTML = '<span class="hint">History: everything shown in this session lands here.</span>'; return; }
-    entries.forEach(e => strip.appendChild(thumb(e)));
+    entries.filter(e => showDecided || !e.decided).forEach(e => strip.appendChild(thumb(e)));
+    if (!entries.some(e => !e.decided) && !showDecided && entries.length) {
+      const h = document.createElement('span'); h.className = 'hint'; h.textContent = 'Everything here is decided.';
+      strip.appendChild(h);
+    }
     refresh();
   }
 
@@ -254,8 +284,22 @@ button { font: inherit; }
     refresh();
   }
 
+  function showLatestOpen(answer) {
+    const open = entries.filter(e => !e.decided);
+    if (open.length) { show(open[open.length - 1].id); return; }
+    current = null; mode = 'view';
+    stage.innerHTML = '';
+    const d = document.createElement('div'); d.className = 'empty'; d.textContent = answer ? `Decided: ${answer}` : 'Nothing open on the stage.';
+    stage.appendChild(d);
+    ttl.textContent = answer ? `Decided: ${answer}` : 'Nothing open';
+    refresh();
+  }
+
   function showAsk(a) {
     ask = a;
+    const aboutIds = (a.about && a.about.length)
+      ? entries.filter(e => a.about.includes(e.n)).map(e => e.id)
+      : (current !== null ? [current] : []);
     const panel = $('askpanel');
     panel.innerHTML = '';
     const h = document.createElement('h2'); h.textContent = a.question;
@@ -268,10 +312,15 @@ button { font: inherit; }
       b.addEventListener('click', () => {
         if (!ask || ask.id !== a.id) return;
         b.classList.add('picked');
-        post({ type: 'answer', ask: a.id, index: i });
+        post({ type: 'answer', ask: a.id, index: i, decided: aboutIds });
         ask = null;
         s.textContent = `You picked: ${o.label}`;
-        setTimeout(() => { if (!ask) panel.hidden = true; }, 1500);
+        entries.forEach(e => { if (aboutIds.includes(e.id)) e.decided = o.label; });
+        setTimeout(() => {
+          if (!ask) panel.hidden = true;
+          renderStrip();
+          if (current === null || aboutIds.includes(current)) showLatestOpen(o.label);
+        }, 1200);
       });
       grid.appendChild(b);
     });

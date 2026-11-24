@@ -67,12 +67,12 @@ pub fn show_request(cmd: &str, path: &str, title: Option<&str>) -> Value {
     json!({ "cmd": cmd, "path": absolute(path), "title": title })
 }
 
-pub fn ask_request(question: &str, options: &[(String, Option<String>)]) -> Value {
+pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: &[u64]) -> Value {
     let options: Vec<Value> = options
         .iter()
         .map(|(label, image)| json!({ "label": label, "path": image.as_deref().map(absolute) }))
         .collect();
-    json!({ "cmd": "ask", "question": question, "options": options })
+    json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
 fn usage() -> String {
@@ -155,7 +155,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             if options.len() < 2 {
                 return Err(usage());
             }
-            let reply = request(ask_request(question, &options))?;
+            let reply = request(ask_request(question, &options, &[]))?;
             Ok(reply["label"].as_str().unwrap_or_default().to_string())
         }
         "restart" => {

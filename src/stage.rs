@@ -37,6 +37,8 @@ pub struct Entry {
     #[serde(default)]
     pub oversize: bool,
     #[serde(default)]
+    pub decided: Option<String>,
+    #[serde(default)]
     pub thumb: Option<String>,
     #[serde(default)]
     pub thumb_version: u64,
@@ -94,7 +96,7 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-const DOC_STYLE: &str = "<style>body{font:15px/1.6 system-ui,sans-serif;max-width:80ch;margin:24px auto;padding:0 20px;color:#1b1e26;background:#fff}pre{background:#f3f4f7;padding:12px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #d9dce4;padding:4px 8px}</style>";
+const DOC_STYLE: &str = "<style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#fafafa;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:15px/1.6 system-ui,sans-serif;max-width:80ch;margin:24px auto;padding:0 20px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:12px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>";
 
 fn to_html(kind: &str, path: &Path, title: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
@@ -224,6 +226,7 @@ impl Store {
             created: now(),
             expired: false,
             oversize,
+            decided: None,
             thumb: None,
             thumb_version: 0,
         };
@@ -266,6 +269,13 @@ impl Store {
         let e = e.clone();
         self.save();
         Some(e)
+    }
+
+    pub fn set_decided(&mut self, id: u64, answer: &str) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.decided = Some(answer.to_string());
+            self.save();
+        }
     }
 
     pub fn set_note(&mut self, id: u64, note: Note) -> Option<Entry> {

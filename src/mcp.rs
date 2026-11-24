@@ -24,6 +24,8 @@ fn instructions() -> String {
         - Don't describe an image or page in words when {name} can look at it on the stage. Show it, then say briefly what changed or what to look at.\n\
         - When a choice is {name}'s to make (a look, a variant, a direction), use `ask` with the options, ideally one image each, and wait for the pick instead of choosing yourself.\n\
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
+        - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
+        - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
         - From Bash, `codey show <file> [--title T]` does the same as the `show` tool."
     )
 }
@@ -61,6 +63,11 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "question": { "type": "string" },
+                    "about": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "Stage entry numbers (#N) this question decides; they are marked decided with the answer and fold away. Default: the entry on the stage when you ask."
+                    },
                     "options": {
                         "type": "array",
                         "minItems": 2,
@@ -105,6 +112,11 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
                     )
                 })
                 .collect();
+            let about: Vec<u64> = args
+                .get("about")
+                .and_then(|a| a.as_array())
+                .map(|a| a.iter().filter_map(|n| n.as_u64()).collect())
+                .unwrap_or_default();
             let stream = ipc::connect()?;
             if let Ok(clone) = stream.try_clone() {
                 in_flight
@@ -112,7 +124,7 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
                     .map_err(|e| e.to_string())?
                     .insert(key.to_string(), clone);
             }
-            let reply = ipc::request_on(stream, ipc::ask_request(question, &options));
+            let reply = ipc::request_on(stream, ipc::ask_request(question, &options, &about));
             if let Ok(mut map) = in_flight.lock() {
                 map.remove(key);
             }
