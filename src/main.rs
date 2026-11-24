@@ -382,6 +382,14 @@ impl App {
     }
 
     fn poll(&self) {
+        let keep: Vec<i32> = self
+            .tabs
+            .borrow()
+            .iter()
+            .map(|t| t.pid.get())
+            .filter(|p| *p > 0)
+            .collect();
+        reap_strays(&keep);
         let sessions = claude::live_sessions();
         let selected = self.view.selected_page();
         for tab in self.tabs.borrow().iter() {
@@ -883,6 +891,33 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 
     window.present();
     app
+}
+
+fn reap_strays(keep: &[i32]) {
+    let me = std::process::id() as i32;
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return;
+    };
+    for pid in dir
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+    {
+        if keep.contains(&pid) {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some(rest) = stat.rfind(')').map(|i| &stat[i + 2..]) else {
+            continue;
+        };
+        let mut fields = rest.split_whitespace();
+        let state = fields.next();
+        let ppid = fields.next().and_then(|p| p.parse::<i32>().ok());
+        if state == Some("Z") && ppid == Some(me) {
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        }
+    }
 }
 
 fn drop_inherited_claude_env() {

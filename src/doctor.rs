@@ -118,7 +118,13 @@ fn check_sessions_dir() -> Vec<Finding> {
         .into_iter()
         .flatten()
         .flatten()
-        .any(|e| fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "claude"));
+        .any(|e| {
+            fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "claude")
+                && fs::read_to_string(e.path().join("stat"))
+                    .ok()
+                    .and_then(|s| s.rfind(')').and_then(|i| s[i + 2..].chars().next()))
+                    .is_some_and(|state| state != 'Z')
+        });
     if checked == 0 && claude_running {
         findings.push(Finding::problem(
             area,
@@ -199,6 +205,15 @@ fn check_transcripts() -> Vec<Finding> {
 }
 
 pub fn static_checks() -> Vec<Finding> {
+    let first = checks_once();
+    if first.iter().all(|f| f.ok) {
+        return first;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    checks_once()
+}
+
+fn checks_once() -> Vec<Finding> {
     let mut findings = Vec::new();
     match claude_version() {
         Some(v) => findings.push(Finding::ok("claude CLI", v)),

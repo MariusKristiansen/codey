@@ -53,6 +53,7 @@ version = "0.1.0"
 dependencies = [
  "gtk4",
  "libadwaita",
+ "libc",
  "pulldown-cmark",
  "serde",
  "serde_json",
