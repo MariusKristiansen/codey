@@ -205,11 +205,15 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 "js" => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
                 "errors" => json!({ "cmd": "debug-errors" }),
                 "screen" => json!({ "cmd": "debug-screen" }),
+                "shot" => {
+                    let file = std::path::absolute(args.get(2).ok_or_else(usage)?).map_err(|e| e.to_string())?;
+                    json!({ "cmd": "debug-shot", "path": file.to_string_lossy() })
+                }
                 "action" => {
                     json!({ "cmd": "debug-action", "name": args.get(2).ok_or_else(usage)? })
                 }
                 _ => return Err(
-                    "usage: codey debug js <expression> | codey debug errors | codey debug screen"
+                    "usage: codey debug js <expression> | codey debug errors | codey debug screen | codey debug shot <png>"
                         .into(),
                 ),
             };

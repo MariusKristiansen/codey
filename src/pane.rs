@@ -298,6 +298,24 @@ impl App {
                 );
                 Some(json!({ "ok": true }))
             }
+            "debug-shot" => {
+                let path = req["path"].as_str().unwrap_or_default().to_string();
+                let w = self.window.clone();
+                let paintable = gtk::WidgetPaintable::new(Some(&w));
+                let snap = gtk::Snapshot::new();
+                paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
+                let result = match (snap.to_node(), w.native().map(|n| n.renderer())) {
+                    (Some(node), Some(Some(r))) => {
+                        let tex = r.render_texture(&node, None);
+                        tex.save_to_png(&path).map(|_| path.clone()).map_err(|e| e.to_string())
+                    }
+                    _ => Err("nothing to render".into()),
+                };
+                Some(match result {
+                    Ok(p) => json!({ "ok": true, "result": p }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                })
+            }
             "debug-screen" => {
                 let text = tab
                     .term
