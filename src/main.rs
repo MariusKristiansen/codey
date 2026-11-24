@@ -435,7 +435,7 @@ impl App {
                 {
                     self.runtime_finding(doctor::Finding::problem(
                         "hooks",
-                        format!("tab \"{}\": claude is running a turn but no hook events arrived; codey falls back to the sessions files", tab.uid),
+                        format!("tab \"{}\": \"{}\" is running a turn but no hook events arrived; codey falls back to the sessions files", tab.uid, tab.page.title()),
                     ));
                 }
                 let Some(s) = live else { continue };
