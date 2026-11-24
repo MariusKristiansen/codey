@@ -51,14 +51,14 @@ fn state_path() -> PathBuf {
     let base = std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".local/state"));
-    base.join("faner/tabs.json")
+    base.join("codey/tabs.json")
 }
 
 fn config_path() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".config"));
-    base.join("faner/config.json")
+    base.join("codey/config.json")
 }
 
 pub fn load_config() -> Config {

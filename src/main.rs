@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use vte::prelude::*;
 
-const APP_ID: &str = "io.github.faner";
+const APP_ID: &str = "io.github.codey";
 const PALETTE: [&str; 16] = [
     "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
     "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
@@ -104,7 +104,7 @@ impl App {
                         t.pid.set(pid.0);
                     }
                 }
-                Err(e) => eprintln!("faner: spawn failed: {e}"),
+                Err(e) => eprintln!("codey: spawn failed: {e}"),
             },
         );
     }
@@ -313,7 +313,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 
     let window = adw::ApplicationWindow::builder()
         .application(gapp)
-        .title("faner")
+        .title("codey")
         .default_width(1200)
         .default_height(800)
         .content(&toolbar)
