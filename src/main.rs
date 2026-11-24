@@ -23,6 +23,7 @@ struct Tab {
     record: RefCell<TabRecord>,
     claude_seen: Cell<bool>,
     was_busy: Cell<bool>,
+    claude_missing_since: Cell<Option<Instant>>,
 }
 
 struct App {
@@ -31,6 +32,7 @@ struct App {
     tabs: RefCell<Vec<Rc<Tab>>>,
     config: Config,
     quitting: Cell<bool>,
+    shutting_down: Cell<bool>,
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
 }
@@ -124,6 +126,7 @@ impl App {
             record: RefCell::new(record.clone()),
             claude_seen: Cell::new(false),
             was_busy: Cell::new(false),
+            claude_missing_since: Cell::new(None),
         });
         self.tabs.borrow_mut().push(tab.clone());
 
@@ -214,9 +217,12 @@ impl App {
     }
 
     fn save_if_changed(&self) {
+        if self.shutting_down.get() {
+            return;
+        }
         let now = self.snapshot();
         if *self.last_saved.borrow() != now {
-            state::save(&now);
+            state::save_with_history(&self.last_saved.borrow(), &now);
             *self.last_saved.borrow_mut() = now;
         }
     }
@@ -246,13 +252,23 @@ impl App {
                     tab.page.set_needs_attention(true);
                 }
                 tab.was_busy.set(busy);
+                tab.claude_missing_since.set(None);
                 continue;
             }
             tab.page.set_loading(false);
             tab.was_busy.set(false);
             let is_shell = matches!(*tab.record.borrow(), TabRecord::Shell { .. });
             let claude_gone = tab.claude_seen.get() || tab.started.elapsed() > Duration::from_secs(5);
-            if is_shell || (claude_gone && !claude_process_under(pid)) {
+            let absent = !is_shell && claude_gone && !claude_process_under(pid);
+            if !absent {
+                tab.claude_missing_since.set(None);
+            }
+            let demote = absent && {
+                let since = tab.claude_missing_since.get().unwrap_or_else(Instant::now);
+                tab.claude_missing_since.set(Some(since));
+                since.elapsed() > Duration::from_secs(5) && !state::system_stopping()
+            };
+            if is_shell || demote {
                 let cwd = claude::cwd_of(pid).unwrap_or_else(|| tab.record.borrow().cwd().to_string());
                 tab.page.set_title(&basename(&cwd));
                 tab.page.set_tooltip(&cwd);
@@ -269,6 +285,29 @@ impl App {
             t.term.set_font_scale(scale);
         }
     }
+}
+
+fn watch_for_shutdown(app: &Rc<App>) {
+    let weak = Rc::downgrade(app);
+    gio::bus_get(gio::BusType::System, None::<&gio::Cancellable>, move |bus| {
+        let Ok(bus) = bus else { return };
+        let subscription = bus.subscribe_to_signal(
+            Some("org.freedesktop.login1"),
+            Some("org.freedesktop.login1.Manager"),
+            Some("PrepareForShutdown"),
+            Some("/org/freedesktop/login1"),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |signal| {
+                if signal.parameters.child_value(0).get::<bool>() == Some(true)
+                    && let Some(app) = weak.upgrade()
+                {
+                    app.shutting_down.set(true);
+                }
+            },
+        );
+        std::mem::forget(subscription);
+    });
 }
 
 fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
@@ -317,6 +356,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         tabs: RefCell::new(Vec::new()),
         config: state::load_config(),
         quitting: Cell::new(false),
+        shutting_down: Cell::new(false),
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
     });
@@ -395,6 +435,8 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         }
         glib::Propagation::Proceed
     });
+
+    watch_for_shutdown(&app);
 
     let saved = state::load();
     *app.last_saved.borrow_mut() = saved.clone();

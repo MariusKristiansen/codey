@@ -93,6 +93,40 @@ pub fn save(saved: &Saved) {
     }
 }
 
+fn claude_tabs(saved: &Saved) -> usize {
+    saved.tabs.iter().filter(|t| matches!(t, TabRecord::Claude { .. })).count()
+}
+
+pub fn save_with_history(previous: &Saved, next: &Saved) {
+    if claude_tabs(next) < claude_tabs(previous) {
+        let dir = state_path().with_file_name("history");
+        let _ = fs::create_dir_all(&dir);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(text) = serde_json::to_string_pretty(previous) {
+            let _ = fs::write(dir.join(format!("{stamp}.json")), text);
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            files.sort();
+            let excess = files.len().saturating_sub(30);
+            for f in files.into_iter().take(excess) {
+                let _ = fs::remove_file(f);
+            }
+        }
+    }
+    save(next);
+}
+
+pub fn system_stopping() -> bool {
+    std::process::Command::new("systemctl")
+        .arg("is-system-running")
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "stopping")
+}
+
 pub fn home_dir() -> String {
     home().to_string_lossy().into_owned()
 }
