@@ -76,6 +76,8 @@ button { font: inherit; }
   <span class="ttl" id="ttl">Nothing shown yet</span>
   <button class="tb" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
   <button class="tb" id="cmpBtn" disabled title="Compare this image with another one">Compare</button>
+  <button class="tb" id="pinBtn" title="Pin the stage next to the terminal">Pin</button>
+  <button class="tb" id="closeBtn" title="Close the stage">✕</button>
 </div>
 <div class="stage" id="stage"><div class="empty">Nothing shown yet. Claude puts renders here with <code>codey show</code>.</div></div>
 <div class="askpanel" id="askpanel" hidden></div>
@@ -317,7 +319,16 @@ button { font: inherit; }
 
   $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
 
+  $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
+  $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
+
   window.codey = {
+    mode(m) {
+      const pinned = m === 'pinned';
+      $('pinBtn').textContent = pinned ? 'Unpin' : 'Pin';
+      $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the stage next to the terminal';
+      $('pinBtn').classList.toggle('on', pinned);
+    },
     usage(text) { document.querySelector('.brand').title = `The stage: Claude shows its work here. ${text}`; },
     queued(n, why) {
       $('queue').hidden = n === 0;

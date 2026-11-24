@@ -609,6 +609,14 @@ impl App {
                     tab,
                     &format!("codey.usage({})", Value::String(self.usage_text())),
                 );
+                let mode = if self.docked(tab) {
+                    "pinned"
+                } else if tab.popup.borrow().is_some() {
+                    "floating"
+                } else {
+                    "hidden"
+                };
+                run_js(tab, &format!("codey.mode('{mode}')"));
                 let entries: Vec<Value> = tab
                     .store
                     .borrow()
@@ -654,6 +662,20 @@ impl App {
             }
             "thumb" => self.make_thumb(tab, msg),
             "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
+            "pin" => {
+                if self.docked(tab) {
+                    self.unpin_stage(tab);
+                } else {
+                    self.show_pane(tab);
+                }
+            }
+            "close" => {
+                if self.docked(tab) {
+                    self.unpin_stage(tab);
+                } else {
+                    self.close_popup(tab);
+                }
+            }
             "error" => {
                 let text = msg["message"].as_str().unwrap_or_default().to_string();
                 eprintln!("codey stage error: {text}");
@@ -812,33 +834,39 @@ impl App {
     }
 
     pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
-        self.close_popup(tab);
+        self.close_popup_now(tab);
         let web = self.ensure_web(tab);
         if !tab.record.borrow().pane_open {
             tab.record.borrow_mut().pane_open = true;
             self.save_if_changed();
         }
-        if !web.is_visible() {
-            web.set_visible(true);
-            let width = tab.paned.width();
-            tab.paned.set_position(if width > 0 {
-                (width as f64 * 0.45) as i32
-            } else {
-                560
-            });
+        if tab.paned.end_child().as_ref() != Some(web.upcast_ref::<gtk::Widget>()) {
+            if web.parent().is_some() {
+                web.unparent();
+            }
+            tab.paned.set_end_child(Some(&web));
         }
-        self.sync_pane_button();
+        web.set_visible(true);
+        let width = tab.paned.width();
+        let stage = tab.record.borrow().pane_width.unwrap_or(if width > 0 { (width as f64 * 0.42) as i32 } else { 560 });
+        if width > 0 {
+            tab.paned.set_position((width - stage).max(200));
+        } else {
+            tab.paned.set_position(560);
+        }
+        tab.strip.set_visible(false);
+        tab_js(tab, "codey.mode('pinned')");
     }
 
-    pub(crate) fn sync_pane_button(&self) {
-        let open = self
-            .current_tab()
-            .is_some_and(|t| t.web.borrow().as_ref().is_some_and(|w| w.is_visible()));
-        if self.pane_button.is_active() != open {
-            self.syncing_button.set(true);
-            self.pane_button.set_active(open);
-            self.syncing_button.set(false);
+    pub(crate) fn unpin_stage(&self, tab: &Rc<Tab>) {
+        if let Some(w) = tab.web.borrow().as_ref() {
+            w.set_visible(false);
         }
+        tab.record.borrow_mut().pane_open = false;
+        self.save_if_changed();
+        tab.strip.set_visible(true);
+        tab_js(tab, "codey.mode('hidden')");
+        tab.term.grab_focus();
     }
 
     pub(crate) fn stage_select(self: &Rc<Self>, tab: &Rc<Tab>, id: u64) {
@@ -846,21 +874,16 @@ impl App {
         tab_js(tab, &format!("codey.select({id})"));
     }
 
-    pub(crate) fn toggle_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
-        let visible = tab.web.borrow().as_ref().is_some_and(|w| w.is_visible());
-        if visible {
-            if let Some(w) = tab.web.borrow().as_ref() {
-                w.set_visible(false);
-            }
-            tab.record.borrow_mut().pane_open = false;
-            self.save_if_changed();
-            self.sync_pane_button();
-            tab.term.grab_focus();
+    pub(crate) fn toggle_stage(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if tab.store.borrow().is_none() {
+            self.load_store(tab);
+        }
+        if self.docked(tab) {
+            self.unpin_stage(tab);
+        } else if tab.popup.borrow().is_some() {
+            self.close_popup(tab);
         } else {
-            if tab.store.borrow().is_none() {
-                self.load_store(tab);
-            }
-            self.show_pane(tab);
+            self.open_slide(tab, false, false);
         }
     }
 }
@@ -869,6 +892,10 @@ fn run_js(tab: &Tab, script: &str) {
     if let Some(w) = tab.web.borrow().as_ref() {
         w.evaluate_javascript(script, None, None, None::<&gio::Cancellable>, |_| {});
     }
+}
+
+pub(crate) fn stage_mode(tab: &Tab, mode: &str) {
+    tab_js(tab, &format!("codey.mode('{mode}')"));
 }
 
 fn tab_js(tab: &Tab, script: &str) {

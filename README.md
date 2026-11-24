@@ -29,7 +29,7 @@ Undocumented internals are only used to fill gaps:
 
 ## Tabs in the header and in the top bar
 
-codey's tabs sit in its header bar (no separate tab row). When they don't fit, scroll the tab bar with the mouse wheel, or use the ▾ at its end (Ctrl+Shift+A) for a list of all tabs with their status. The GNOME extension also shows them as chips in the screen's top bar, right next to codey's icon: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
+codey's tabs sit in its header bar (no separate tab row), equal in width, centred and outlined. When they don't fit, scroll the tab bar with the mouse wheel, or use the ▾ at its end (Ctrl+Shift+A) for a list of all tabs with their status. The GNOME extension also shows them as chips in the screen's top bar, right next to codey's icon: one per codey tab, with a dot (yellow working, orange needs you, grey idle) and the active tab highlighted. Click a chip to jump to that tab. Chips show only while codey runs.
 
 ## Sessions menu and search
 
@@ -59,8 +59,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - **Compare:** with an image showing, press Compare and click another image for a split slider. Ctrl+click two thumbnails also works.
 - **Ask:** Claude's question appears as a panel at the bottom of the stage, over whatever entry you're looking at, so you can keep browsing the history while you decide. Options with images show as thumbnails; your click is the answer. The entries the question was about (`about`, default: the one on the stage when asked) get a red **DECIDED** stamp on their thumbnail, and the title shows the answer; nothing is hidden or reordered.
 - **Theme:** codey follows the system light/dark setting (the terminal stays dark). The stage page, Markdown and text documents follow it too, and the MCP instructions tell sessions to make their own stage pages theme-aware.
-- **You decide whether the stage is docked.** The header button or Ctrl+Shift+P docks and undocks it, remembered per tab; codey never docks it on its own.
-- **Pop-up:** when the stage isn't docked and Claude needs you (an `ask`, or `show` with `present: popup`), the stage opens as a panel over the right side of the terminal. It closes after 20 s (paused while the pointer is on it), or for a question once you've answered. Its buttons close it or dock it.
+- **Panels, IDE style:** the stage is a panel on the right edge of the tab. Closed, it's a button on the slim **panel strip** (curtains icon). Click it, or let Claude open it, and the stage **slides in over the terminal** at the pinned width; it slides out when you click into the terminal or press ✕, after 20 s when Claude opened it (paused while the pointer is on it), and not while a question waits. **Pin** in the stage's bar docks it next to the terminal (the strip hides); **Unpin** puts it back on the strip. The pinned width is remembered per tab. Ctrl+Shift+P opens and closes it. More panels can join the strip later; each gets a button and the same closed / sliding / pinned behaviour.
 - **Toasts:** with the stage undocked, `show` defaults to a toast: a card in the top-right of the tab with the image, a playing video clip or a scaled-down page, a title and a caption. It fades after 7 s (paused on hover); at most three show at once; clicking one opens that entry in the stage. Every toast is also in the stage history. Toasts never take keyboard focus.
 - **Quiet:** the bell button in the header silences toasts and pop-ups from Claude for the tab (questions still pop up, since they need an answer).
 - Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
@@ -75,7 +74,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 | Ctrl+Shift+W | Close tab |
 | Ctrl+Shift+R | Restart an ended session |
 | Ctrl+Shift+C / V | Copy / paste |
-| Ctrl+Shift+P | Dock or undock the stage |
+| Ctrl+Shift+P | Open or close the stage panel |
 | Ctrl+Shift+F | Sessions menu and search |
 | Ctrl+Shift+A | List of all tabs (also the ▾ at the end of the tab bar) |
 | Shift+Enter | Newline in the Claude prompt |

@@ -55,6 +55,7 @@ struct Tab {
     started: Cell<std::time::Instant>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     overlay: gtk::Overlay,
+    strip: gtk::Box,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -78,7 +79,6 @@ struct App {
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
     ask_seq: Cell<u64>,
     tab_seq: Cell<u64>,
-    pane_button: gtk::ToggleButton,
     quiet_button: gtk::ToggleButton,
     toast_uri: String,
     syncing_button: Cell<bool>,
@@ -270,7 +270,20 @@ impl App {
             .shrink_end_child(false)
             .wide_handle(true)
             .build();
-        let overlay = gtk::Overlay::builder().child(&paned).build();
+        paned.set_hexpand(true);
+        let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        strip.add_css_class("codey-panel-strip");
+        let handle = gtk::Button::builder()
+            .icon_name("codey-stage-symbolic")
+            .tooltip_text("Stage (Ctrl+Shift+P)")
+            .build();
+        handle.add_css_class("flat");
+        handle.add_css_class("codey-panel-button");
+        strip.append(&handle);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.append(&paned);
+        row.append(&strip);
+        let overlay = gtk::Overlay::builder().child(&row).build();
         let page = self.view.append(&overlay);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
@@ -283,6 +296,7 @@ impl App {
             term: term.clone(),
             paned,
             overlay,
+            strip: strip.clone(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -307,13 +321,42 @@ impl App {
         });
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
-        if tab.record.borrow().pane_open
-            && tab
-                .store
-                .borrow()
-                .as_ref()
-                .is_some_and(|s| !s.entries.is_empty())
         {
+            let weak_app = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(&tab);
+            handle.connect_clicked(move |_| {
+                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                    app.toggle_stage(&tab);
+                }
+            });
+        }
+        {
+            let weak_app = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(&tab);
+            let click = gtk::GestureClick::new();
+            click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            click.connect_pressed(move |_, _, _, _| {
+                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                    app.dismiss_slide(&tab);
+                }
+            });
+            tab.term.add_controller(click);
+        }
+        {
+            let weak_app = Rc::downgrade(self);
+            let weak_tab = Rc::downgrade(&tab);
+            tab.paned.connect_position_notify(move |paned| {
+                let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+                if !app.docked(&tab) || paned.width() <= 0 {
+                    return;
+                }
+                let w = paned.width() - paned.position();
+                if w > 200 && tab.record.borrow().pane_width != Some(w) {
+                    tab.record.borrow_mut().pane_width = Some(w);
+                }
+            });
+        }
+        if tab.record.borrow().pane_open {
             self.show_pane(&tab);
         }
         self.spawn(&tab);
@@ -619,6 +662,7 @@ impl App {
                     media: stage::find_by_session(session_id),
                     pane_open: false,
                     quiet: false,
+                    pane_width: None,
                     pending_note: None,
                     transcript: None,
                 };
@@ -689,21 +733,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let tab_bar = adw::TabBar::builder()
         .view(&view)
         .autohide(false)
-        .expand_tabs(true)
+        .expand_tabs(false)
         .build();
 
     let header = adw::HeaderBar::new();
-    let pane_button = gtk::ToggleButton::builder()
-        .icon_name("sidebar-show-right-symbolic")
-        .tooltip_text("Show or hide the stage (Ctrl+Shift+P)")
-        .build();
-    header.pack_end(&pane_button);
     let quiet_button = gtk::ToggleButton::builder()
         .icon_name("notifications-disabled-symbolic")
         .tooltip_text(float::quiet_hint(false))
         .build();
     header.pack_end(&quiet_button);
     tab_bar.set_hexpand(true);
+    tab_bar.add_css_class("codey-tabs");
     header.set_title_widget(Some(&tab_bar));
     let tab_list = menu::tab_list(&view);
     tab_bar.set_end_action_widget(Some(&tab_list));
@@ -747,7 +787,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         pending_asks: RefCell::new(HashMap::new()),
         ask_seq: Cell::new(0),
         tab_seq: Cell::new(0),
-        pane_button: pane_button.clone(),
         quiet_button: quiet_button.clone(),
         toast_uri: float::install_toast_page(),
         syncing_button: Cell::new(false),
@@ -795,6 +834,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
     menu::install_css(&gtk::prelude::WidgetExt::display(&window));
+    install_icons(&gtk::prelude::WidgetExt::display(&window));
     let sessions_action = gio::SimpleAction::new("sessions-menu", None);
     let sb = sessions_button.clone();
     sessions_action.connect_activate(move |_, _| sb.popup());
@@ -814,15 +854,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         {
             t.record.borrow_mut().quiet = b.is_active();
             app.save_if_changed();
-        }
-    });
-    let weak = Rc::downgrade(&app);
-    pane_button.connect_toggled(move |_| {
-        if let Some(app) = weak.upgrade()
-            && !app.syncing_button.get()
-            && let Some(t) = app.current_tab()
-        {
-            app.toggle_pane(&t);
         }
     });
     app.start_socket();
@@ -854,7 +885,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     });
     add_action(&app, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
-            app.toggle_pane(&t);
+            app.toggle_stage(&t);
         }
     });
     add_action(&app, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));
@@ -935,7 +966,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             if let Some(t) = app.tab_for_page(&page) {
                 t.term.grab_focus();
             }
-            app.sync_pane_button();
             app.sync_quiet_button();
             app.save_if_changed();
         }
@@ -972,7 +1002,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     }
 
     app.restoring.set(false);
-    app.sync_pane_button();
     app.stage_gc();
     app.run_static_checks();
     glib::spawn_future_local(async {
@@ -990,6 +1019,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 
     window.present();
     app
+}
+
+fn install_icons(display: &gdk::Display) {
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(state::home_dir()).join(".local/state"))
+        .join("codey/icons");
+    let dir = base.join("hicolor/scalable/apps");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("codey-stage-symbolic.svg"), include_str!("../assets/icon/codey-stage-symbolic.svg"));
+    gtk::IconTheme::for_display(display).add_search_path(&base);
 }
 
 fn reap_strays(keep: &[i32]) {

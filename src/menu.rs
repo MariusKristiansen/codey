@@ -13,8 +13,12 @@ const CSS: &str = "
 .codey-pill.attn { background-color: alpha(#e8875f, 0.25); }
 .codey-menu-heading { margin: 12px 6px 6px 6px; }
 .codey-menu-empty { margin: 18px; }
-.codey-popup { background-color: @window_bg_color; border-radius: 12px; border: 1px solid alpha(currentColor, 0.12); box-shadow: 0 10px 32px alpha(black, 0.45); }
-.codey-popup-header { padding: 4px 6px 4px 12px; }
+.codey-slide { background-color: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.15); box-shadow: -8px 0 24px alpha(black, 0.35); }
+.codey-tabs tab { min-width: 190px; border: 1px solid alpha(currentColor, 0.16); border-radius: 7px; margin: 0 2px; }
+.codey-tabs tab:selected { background-color: alpha(currentColor, 0.10); border-color: alpha(currentColor, 0.28); }
+.codey-tabs tabbox { padding: 0 6px; }
+.codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
+.codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 ";
 
 pub fn install_css(display: &gtk::gdk::Display) {

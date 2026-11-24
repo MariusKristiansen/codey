@@ -12,10 +12,12 @@ const POPUP_SECS: u64 = 20;
 const TOAST_WIDTH: i32 = 360;
 
 pub struct Popup {
+    revealer: gtk::Revealer,
     frame: gtk::Box,
     motion: gtk::EventControllerMotion,
     timer: Option<glib::SourceId>,
     sticky: bool,
+    timed: bool,
 }
 
 pub fn install_toast_page() -> String {
@@ -47,19 +49,44 @@ fn toast_js(tab: &Tab, script: &str) {
     }
 }
 
+fn finish_close(tab: &Rc<Tab>) {
+    let Some(p) = tab.popup.borrow_mut().take() else { return };
+    let web = tab.web.borrow().clone();
+    if let Some(web) = web {
+        p.frame.remove(&web);
+        tab.paned.set_end_child(Some(&web));
+        web.set_visible(tab.record.borrow().pane_open);
+    }
+    tab.overlay.remove_overlay(&p.revealer);
+    crate::pane::stage_mode(tab, if tab.record.borrow().pane_open { "pinned" } else { "hidden" });
+}
+
 impl App {
     pub(crate) fn docked(&self, tab: &Tab) -> bool {
         tab.record.borrow().pane_open
     }
 
     pub(crate) fn open_popup(self: &Rc<Self>, tab: &Rc<Tab>, sticky: bool) {
+        self.open_slide(tab, sticky, true);
+    }
+
+    pub(crate) fn open_slide(self: &Rc<Self>, tab: &Rc<Tab>, sticky: bool, timed: bool) {
         if self.docked(tab) {
             return;
         }
-        if let Some(p) = tab.popup.borrow_mut().as_mut() {
-            p.sticky |= sticky;
-        }
-        if tab.popup.borrow().is_some() {
+        let existing = {
+            let mut slot = tab.popup.borrow_mut();
+            match slot.as_mut() {
+                Some(p) => {
+                    p.sticky |= sticky;
+                    p.timed &= timed;
+                    p.revealer.set_reveal_child(true);
+                    true
+                }
+                None => false,
+            }
+        };
+        if existing {
             self.arm_popup_timer(tab);
             return;
         }
@@ -69,57 +96,32 @@ impl App {
         } else if web.parent().is_some() {
             web.unparent();
         }
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        header.add_css_class("codey-popup-header");
-        let title = gtk::Label::new(Some("Stage"));
-        title.add_css_class("heading");
-        title.set_hexpand(true);
-        title.set_xalign(0.0);
-        let dock = gtk::Button::from_icon_name("sidebar-show-right-symbolic");
-        dock.set_tooltip_text(Some("Dock the stage"));
-        dock.add_css_class("flat");
-        let close = gtk::Button::from_icon_name("window-close-symbolic");
-        close.set_tooltip_text(Some("Close"));
-        close.add_css_class("flat");
-        header.append(&title);
-        header.append(&dock);
-        header.append(&close);
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        frame.add_css_class("codey-popup");
-        frame.set_halign(gtk::Align::End);
-        frame.set_valign(gtk::Align::Fill);
-        frame.set_margin_top(12);
-        frame.set_margin_bottom(12);
-        frame.set_margin_end(12);
-        let width = ((tab.overlay.width() as f64) * 0.58) as i32;
-        frame.set_size_request(width.max(480), -1);
+        frame.add_css_class("codey-slide");
+        let width = tab
+            .record
+            .borrow()
+            .pane_width
+            .unwrap_or(((tab.overlay.width() as f64) * 0.42) as i32)
+            .min(tab.overlay.width() - 60)
+            .max(320);
+        frame.set_size_request(width, -1);
         web.set_visible(true);
         web.set_vexpand(true);
-        frame.append(&header);
         frame.append(&web);
+        let revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideLeft)
+            .transition_duration(180)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Fill)
+            .child(&frame)
+            .build();
         let motion = gtk::EventControllerMotion::new();
         frame.add_controller(motion.clone());
-        tab.overlay.add_overlay(&frame);
-        {
-            let weak_app = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(tab);
-            close.connect_clicked(move |_| {
-                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                    app.close_popup(&tab);
-                }
-            });
-        }
-        {
-            let weak_app = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(tab);
-            dock.connect_clicked(move |_| {
-                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                    app.close_popup(&tab);
-                    app.show_pane(&tab);
-                }
-            });
-        }
-        *tab.popup.borrow_mut() = Some(Popup { frame, motion, timer: None, sticky });
+        tab.overlay.add_overlay(&revealer);
+        revealer.set_reveal_child(true);
+        crate::pane::stage_mode(tab, "floating");
+        *tab.popup.borrow_mut() = Some(Popup { revealer, frame, motion, timer: None, sticky, timed });
         self.arm_popup_timer(tab);
     }
 
@@ -129,7 +131,7 @@ impl App {
         if let Some(t) = p.timer.take() {
             t.remove();
         }
-        if p.sticky {
+        if p.sticky || !p.timed {
             return;
         }
         let weak_app = Rc::downgrade(self);
@@ -149,17 +151,17 @@ impl App {
     }
 
     pub(crate) fn popup_answered(self: &Rc<Self>, tab: &Rc<Tab>) {
-        let open = {
+        let timed = {
             let mut slot = tab.popup.borrow_mut();
             match slot.as_mut() {
                 Some(p) => {
                     p.sticky = false;
-                    true
+                    Some(p.timed)
                 }
-                None => false,
+                None => None,
             }
         };
-        if open {
+        if timed == Some(true) {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(tab);
             glib::timeout_add_local_once(Duration::from_millis(1500), move || {
@@ -172,18 +174,40 @@ impl App {
         }
     }
 
+    pub(crate) fn dismiss_slide(&self, tab: &Rc<Tab>) {
+        let dismiss = tab.popup.borrow().as_ref().is_some_and(|p| !p.sticky);
+        if dismiss {
+            self.close_popup(tab);
+        }
+    }
+
     pub(crate) fn close_popup(&self, tab: &Rc<Tab>) {
-        let Some(mut p) = tab.popup.borrow_mut().take() else { return };
-        if let Some(t) = p.timer.take() {
+        let revealer = {
+            let mut slot = tab.popup.borrow_mut();
+            let Some(p) = slot.as_mut() else { return };
+            if let Some(t) = p.timer.take() {
+                t.remove();
+            }
+            p.revealer.set_reveal_child(false);
+            p.revealer.clone()
+        };
+        let weak_tab = Rc::downgrade(tab);
+        glib::timeout_add_local_once(Duration::from_millis(220), move || {
+            let Some(tab) = weak_tab.upgrade() else { return };
+            let still = tab.popup.borrow().as_ref().is_some_and(|p| p.revealer == revealer && !p.revealer.reveals_child());
+            if still {
+                finish_close(&tab);
+            }
+        });
+    }
+
+    pub(crate) fn close_popup_now(&self, tab: &Rc<Tab>) {
+        if let Some(p) = tab.popup.borrow_mut().as_mut()
+            && let Some(t) = p.timer.take()
+        {
             t.remove();
         }
-        let web = tab.web.borrow().clone();
-        if let Some(web) = web {
-            p.frame.remove(&web);
-            tab.paned.set_end_child(Some(&web));
-            web.set_visible(self.docked(tab));
-        }
-        tab.overlay.remove_overlay(&p.frame);
+        finish_close(tab);
     }
 
     fn ensure_toasts(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {

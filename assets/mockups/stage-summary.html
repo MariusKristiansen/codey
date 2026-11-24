@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root { --bg: #f6f6f7; --fg: #1b1e26; --dim: #5e6470; --card: #fff; --line: #d9dce4; --accent: #c4552f; color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1e2128; --fg: #e3e5ea; --dim: #9aa0ab; --card: #262a33; --line: #353a45; --accent: #e8875f; color-scheme: dark; }
+}
+body { margin: 0; padding: 22px; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, Cantarell, sans-serif; }
+h1 { font-size: 19px; margin: 0 0 4px; }
+p.lead { color: var(--dim); margin: 0 0 16px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.card h2 { font-size: 14px; margin: 0 0 4px; color: var(--accent); }
+.card p { margin: 0; color: var(--dim); font-size: 13px; }
+</style>
+<h1>How Claude shows you things in codey</h1>
+<p class="lead">This page is open as the stage pop-up. It closes by itself after 20 seconds, or stays while your pointer is on it.</p>
+<div class="grid">
+  <div class="card"><h2>Toast</h2><p>Intermediate results while Claude works: a card in the top right with an image, clip or page, which fades after 7 s. Click to open it here.</p></div>
+  <div class="card"><h2>Pop-up</h2><p>When Claude wants you to look: the stage opens over the terminal. Close it, or dock it with the button in its header.</p></div>
+  <div class="card"><h2>Question</h2><p>An ask opens the pop-up and keeps it until you answer. Answered entries get a DECIDED stamp.</p></div>
+  <div class="card"><h2>Docked</h2><p>Your choice (Ctrl+Shift+P). While docked, everything shows there and nothing pops up.</p></div>
+  <div class="card"><h2>Quiet</h2><p>The bell in the header silences toasts and pop-ups for this tab. Questions still come through.</p></div>
+</div>
