@@ -427,7 +427,18 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     app
 }
 
+fn drop_inherited_claude_env() {
+    let inherited: Vec<String> = std::env::vars_os()
+        .filter_map(|(k, _)| k.into_string().ok())
+        .filter(|k| k == "CLAUDECODE" || k.starts_with("CLAUDE_CODE_") || k == "CLAUDE_PID" || k == "CLAUDE_EFFORT")
+        .collect();
+    for key in inherited {
+        unsafe { std::env::remove_var(key) };
+    }
+}
+
 fn main() -> glib::ExitCode {
+    drop_inherited_claude_env();
     let gapp = adw::Application::builder().application_id(APP_ID).build();
     let holder: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
     gapp.connect_activate(move |gapp| {
