@@ -399,9 +399,7 @@ impl App {
             if pid == 0 {
                 continue;
             }
-            let live = sessions
-                .values()
-                .find(|s| claude::is_descendant(s.pid, pid));
+            let live = sessions.get(&pid);
             if tab.hooks_seen.get() {
                 let args = claude::resume_args(pid);
                 let hook_session = tab.record.borrow().session_id.clone();

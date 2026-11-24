@@ -51,19 +51,6 @@ fn start_time(pid: i32) -> Option<String> {
     stat_fields(pid)?.get(20).cloned()
 }
 
-pub fn is_descendant(mut pid: i32, ancestor: i32) -> bool {
-    for _ in 0..64 {
-        if pid == ancestor {
-            return true;
-        }
-        match parent_of(pid) {
-            Some(p) if p > 1 => pid = p,
-            _ => return false,
-        }
-    }
-    false
-}
-
 fn ancestors(pid: i32) -> Vec<i32> {
     let mut out = vec![pid];
     let mut cur = pid;
