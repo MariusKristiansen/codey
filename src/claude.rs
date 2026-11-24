@@ -139,3 +139,94 @@ pub fn has_transcript(session_id: &str) -> bool {
     dir.flatten()
         .any(|d| d.path().join(format!("{session_id}.jsonl")).is_file())
 }
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Transcript {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub modified: u64,
+}
+
+fn transcript_path(session_id: &str) -> Option<PathBuf> {
+    fs::read_dir(home().join(".claude/projects"))
+        .ok()?
+        .flatten()
+        .map(|d| d.path().join(format!("{session_id}.jsonl")))
+        .find(|p| p.is_file())
+}
+
+fn head(path: &std::path::Path, bytes: u64) -> String {
+    use std::io::Read;
+    let Ok(f) = fs::File::open(path) else { return String::new() };
+    let mut buf = Vec::new();
+    let _ = f.take(bytes).read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn first_cwd(path: &std::path::Path) -> Option<String> {
+    head(path, 256 * 1024).lines().find_map(|line| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .ok()?
+            .get("cwd")?
+            .as_str()
+            .map(str::to_string)
+    })
+}
+
+fn tail(path: &std::path::Path, bytes: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(bytes)));
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn read_transcript(path: &std::path::Path) -> Option<Transcript> {
+    let session_id = path.file_stem()?.to_str()?.to_string();
+    let modified = path
+        .metadata()
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let text = tail(path, 512 * 1024);
+    let (mut custom, mut ai) = (None, None);
+    for line in text.lines().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let field = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("custom-title") if custom.is_none() => custom = field("customTitle"),
+            Some("ai-title") if ai.is_none() => ai = field("aiTitle"),
+            _ => {}
+        }
+        if custom.is_some() {
+            break;
+        }
+    }
+    Some(Transcript { session_id, title: custom.or(ai), cwd: first_cwd(path), modified })
+}
+
+pub fn transcript(session_id: &str) -> Option<Transcript> {
+    read_transcript(&transcript_path(session_id)?)
+}
+
+pub fn recent_transcripts(limit: usize) -> Vec<Transcript> {
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(home().join(".claude/projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| fs::read_dir(d.path()).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.into_iter().take(limit).filter_map(|(_, p)| read_transcript(&p)).collect()
+}

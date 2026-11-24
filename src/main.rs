@@ -251,6 +251,34 @@ impl App {
         self.save_if_changed();
     }
 
+    fn open_session(self: &Rc<Self>, session_id: &str) {
+        let existing = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|t| t.record.borrow().session_id.as_deref() == Some(session_id))
+            .cloned();
+        match existing {
+            Some(t) => self.view.set_selected_page(&t.page),
+            None => {
+                let info = claude::transcript(session_id);
+                let record = TabRecord {
+                    cwd: info.as_ref().and_then(|i| i.cwd.clone()).unwrap_or_else(state::home_dir),
+                    session_id: Some(session_id.to_string()),
+                    args: self.config.claude_args.clone(),
+                    name: info.and_then(|i| i.title),
+                };
+                self.open_tab(record, true);
+            }
+        }
+        self.window.present();
+    }
+
+    fn new_session(self: &Rc<Self>, cwd: String) {
+        self.open_tab(TabRecord::new(cwd, self.config.claude_args.clone()), true);
+        self.window.present();
+    }
+
     fn zoom(&self, scale: f64) {
         let scale = scale.clamp(0.5, 3.0);
         self.font_scale.set(scale);
@@ -439,16 +467,125 @@ fn drop_inherited_claude_env() {
     }
 }
 
+#[derive(serde::Serialize)]
+struct OpenTab {
+    session_id: Option<String>,
+    title: String,
+    cwd: String,
+    status: String,
+}
+
+#[derive(serde::Serialize)]
+struct Listing {
+    codey_running: bool,
+    open: Vec<OpenTab>,
+    recent: Vec<claude::Transcript>,
+    elsewhere: Vec<String>,
+}
+
+fn codey_running() -> bool {
+    let me = std::process::id().to_string();
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        name.chars().all(|c| c.is_ascii_digit())
+            && name != me
+            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "codey")
+    })
+}
+
+fn print_listing() {
+    let saved = state::load();
+    let live: Vec<claude::LiveSession> = claude::live_sessions().into_values().collect();
+    let open: Vec<OpenTab> = saved
+        .tabs
+        .iter()
+        .map(|r| {
+            let l = live.iter().find(|l| Some(&l.session_id) == r.session_id.as_ref());
+            OpenTab {
+                session_id: r.session_id.clone(),
+                title: l
+                    .and_then(|l| l.name.clone())
+                    .or_else(|| r.name.clone())
+                    .unwrap_or_else(|| "claude".into()),
+                cwd: r.cwd.clone(),
+                status: l.map(|l| if l.busy() { "busy" } else { "idle" }).unwrap_or("stopped").into(),
+            }
+        })
+        .collect();
+    let open_ids: Vec<&String> = saved.tabs.iter().filter_map(|r| r.session_id.as_ref()).collect();
+    let recent = claude::recent_transcripts(40)
+        .into_iter()
+        .filter(|t| !open_ids.contains(&&t.session_id))
+        .take(12)
+        .collect();
+    let elsewhere = live
+        .iter()
+        .map(|l| l.session_id.clone())
+        .filter(|id| !open_ids.contains(&id))
+        .collect();
+    let listing = Listing { codey_running: codey_running(), open, recent, elsewhere };
+    println!("{}", serde_json::to_string(&listing).unwrap_or_default());
+}
+
+fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) {
+    match args.first().map(String::as_str) {
+        Some("--session") => match args.get(1) {
+            Some(id) => app.open_session(id),
+            None => app.window.present(),
+        },
+        Some("--new") => {
+            let dir = args.get(1).cloned().or(cwd).unwrap_or_else(state::home_dir);
+            app.new_session(dir);
+        }
+        _ => app.window.present(),
+    }
+}
+
+fn usage() {
+    println!(
+        "codey: a terminal for Claude Code sessions\n\n  codey                  open (or show) the window\n  codey --session <id>   switch to that session's tab, or open it in a new one\n  codey --new [dir]      new session in dir (default: current folder)\n  codey --list-json      print open tabs and recent sessions as JSON"
+    );
+}
+
 fn main() -> glib::ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        Some("--list-json") => {
+            print_listing();
+            return glib::ExitCode::SUCCESS;
+        }
+        Some("--help" | "-h") => {
+            usage();
+            return glib::ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
     drop_inherited_claude_env();
-    let gapp = adw::Application::builder().application_id(APP_ID).build();
+    let gapp = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
     let holder: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
-    gapp.connect_activate(move |gapp| {
+    gapp.connect_command_line(move |gapp, cmdline| {
+        let args: Vec<String> = cmdline
+            .arguments()
+            .into_iter()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let cwd = cmdline.cwd().map(|p| p.to_string_lossy().into_owned());
         let existing = holder.borrow().clone();
         match existing {
-            Some(app) if !app.quitting.get() => app.window.present(),
-            _ => *holder.borrow_mut() = Some(build(gapp)),
+            Some(app) if !app.quitting.get() => handle_args(&app, &args, cwd),
+            _ => {
+                let app = build(gapp);
+                if !args.is_empty() {
+                    handle_args(&app, &args, cwd);
+                }
+                *holder.borrow_mut() = Some(app);
+            }
         }
+        glib::ExitCode::SUCCESS
     });
     gapp.run()
 }
