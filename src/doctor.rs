@@ -164,6 +164,7 @@ fn check_transcripts() -> Vec<Finding> {
     let mut findings = Vec::new();
     let (mut with_cwd, mut with_title) = (0, 0);
     let recent: Vec<PathBuf> = files.into_iter().take(5).map(|f| f.1).collect();
+    let mut with_text = 0;
     for path in &recent {
         let text = crate::claude::head_of(path, 256 * 1024);
         let mut parsed = 0;
@@ -174,6 +175,7 @@ fn check_transcripts() -> Vec<Finding> {
             };
             parsed += 1;
             cwd |= v.get("cwd").and_then(|c| c.as_str()).is_some();
+            with_text += !crate::search::texts_of(&v).is_empty() as usize;
         }
         if parsed == 0 {
             findings.push(Finding::problem(
@@ -185,6 +187,12 @@ fn check_transcripts() -> Vec<Finding> {
         let tail = crate::claude::tail_of(path, 512 * 1024);
         with_title += tail.contains("\"type\":\"custom-title\"") as usize
             | tail.contains("\"type\":\"ai-title\"") as usize;
+    }
+    if with_text == 0 {
+        findings.push(Finding::problem(
+            area,
+            "no user/assistant text found in recent transcripts (message.content layout changed?): deep search finds nothing",
+        ));
     }
     if with_cwd == 0 {
         findings.push(Finding::problem(area, "no \"cwd\" field in recent transcripts: sessions reopened from the menu would start in your home folder"));

@@ -17,9 +17,13 @@ function codeyPath() {
 }
 
 function listing() {
+    return runJson(['--list-json']);
+}
+
+function runJson(args) {
     return new Promise((resolve, reject) => {
         try {
-            const proc = Gio.Subprocess.new([codeyPath(), '--list-json'],
+            const proc = Gio.Subprocess.new([codeyPath(), ...args],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
             proc.communicate_utf8_async(null, null, (p, res) => {
                 try {
@@ -127,9 +131,41 @@ class Indicator extends PanelMenu.Button {
         this.add_child(box);
 
         this._data = null;
+        this._hits = null;
+        this._query = '';
+        this._deep = false;
+        this._searchGen = 0;
+
+        const searchItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
+        this._entry = new St.Entry({hint_text: 'Search sessions', x_expand: true, can_focus: true, track_hover: true, style_class: 'search-entry'});
+        this._entry.clutter_text.connect('text-changed', () => this._onQuery());
+        this._entry.clutter_text.connect('activate', () => this._firstResult?.activate(Clutter.get_current_event()));
+        searchItem.add_child(this._entry);
+        this.menu.addMenuItem(searchItem);
+        this._deepItem = new PopupMenu.PopupSwitchMenuItem('Deep search (what was said)', false);
+        this._deepItem.connect('toggled', (_i, state) => {
+            this._deep = state;
+            this._runSearch();
+        });
+        this.menu.addMenuItem(this._deepItem);
+        this._sections = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._sections);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const fresh = new PopupMenu.PopupMenuItem('New session');
+        fresh.connect('activate', () => run(['--new', GLib.get_home_dir()]));
+        this.menu.addMenuItem(fresh);
+        this._show = new PopupMenu.PopupMenuItem('Show codey');
+        this._show.connect('activate', () => run([]));
+        this.menu.addMenuItem(this._show);
+
         this.menu.connect('open-state-changed', (_m, open) => {
-            if (open)
+            if (open) {
                 this._refresh(true);
+                GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    global.stage.set_key_focus(this._entry);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
         });
         this._build();
         this._refresh(false);
@@ -152,62 +188,109 @@ class Indicator extends PanelMenu.Button {
             this._build();
     }
 
+    _onQuery() {
+        this._query = this._entry.get_text().trim();
+        if (this._debounce)
+            GLib.source_remove(this._debounce);
+        this._debounce = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+            this._debounce = null;
+            this._runSearch();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    async _runSearch() {
+        const gen = ++this._searchGen;
+        if (!this._query) {
+            this._hits = null;
+            this._build();
+            return;
+        }
+        const args = ['search', '--json', ...(this._deep ? ['--deep'] : []), ...this._query.split(/\s+/)];
+        let hits;
+        try {
+            hits = await runJson(args);
+        } catch (e) {
+            hits = [];
+        }
+        if (gen !== this._searchGen)
+            return;
+        this._hits = hits;
+        this._build();
+    }
+
     _section(title) {
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(title));
+        this._sections.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(title));
+    }
+
+    _add(item) {
+        this._firstResult ??= item;
+        this._sections.addMenuItem(item);
     }
 
     _build() {
-        this.menu.removeAll();
+        this._sections.removeAll();
+        this._firstResult = null;
         const data = this._data;
         if (!data) {
-            this.menu.addMenuItem(new PopupMenu.PopupMenuItem('Loading…', {reactive: false}));
+            this._sections.addMenuItem(new PopupMenu.PopupMenuItem('Loading…', {reactive: false}));
             return;
         }
         if (data.error) {
-            this.menu.addMenuItem(new PopupMenu.PopupMenuItem(`codey not available: ${data.error}`, {reactive: false}));
+            this._sections.addMenuItem(new PopupMenu.PopupMenuItem(`codey not available: ${data.error}`, {reactive: false}));
             return;
         }
+        this._show.label.text = data.codey_running ? 'Show codey' : 'Start codey';
 
         if (data.problems?.length) {
             const warn = new PopupMenu.PopupMenuItem(`⚠ codey: ${data.problems.length} problem${data.problems.length === 1 ? '' : 's'} with Claude Code internals (run codey doctor)`, {reactive: false});
-            this.menu.addMenuItem(warn);
+            this._sections.addMenuItem(warn);
         }
 
-        if (data.open.length) {
+        const q = this._query.toLowerCase();
+        const deepSearch = this._deep && q;
+        const openTabs = data.open.filter(t => !q || deepSearch ? !deepSearch : `${t.title} ${t.cwd}`.toLowerCase().includes(q));
+        if (openTabs.length) {
             this._section(data.codey_running ? 'Open tabs' : 'Tabs (reopen with codey)');
-            for (const tab of data.open) {
+            for (const tab of openTabs) {
                 const detail = [folder(tab.cwd), tab.elsewhere_pids ? 'open in another terminal' : '']
                     .filter(Boolean).join(' · ');
                 const item = new SessionItem(tab.title, detail, tab.status === 'busy');
                 item.connect('activate', () => openSession(tab.session_id, tab.elsewhere_pids, tab.title));
-                this.menu.addMenuItem(item);
+                this._add(item);
             }
         }
 
-        if (data.recent.length) {
-            this._section('Recent sessions');
-            for (const s of data.recent) {
-                const title = s.title ?? 'untitled';
-                const detail = [folder(s.cwd), ago(s.modified), s.elsewhere_pids ? 'open in another terminal' : '']
-                    .filter(Boolean).join(' · ');
-                const item = new SessionItem(title, detail, false);
-                item.connect('activate', () => openSession(s.session_id, s.elsewhere_pids, title));
-                this.menu.addMenuItem(item);
-            }
+        const openIds = new Set(data.open.map(t => t.session_id));
+        const list = this._hits
+            ? this._hits.filter(h => deepSearch || !openIds.has(h.session_id)).slice(0, 25)
+            : data.recent;
+        this._section(!q ? 'Recent sessions' : deepSearch ? `Sessions mentioning "${this._query}"` : `Sessions named like "${this._query}"`);
+        if (!list.length)
+            this._sections.addMenuItem(new PopupMenu.PopupMenuItem(this._hits ? 'No sessions found' : 'Searching…', {reactive: false}));
+        for (const s of list) {
+            const title = s.title ?? 'untitled';
+            const parts = [folder(s.cwd), ago(s.modified)];
+            if (deepSearch && s.matches)
+                parts.push(`${s.matches} match${s.matches === 1 ? '' : 'es'}`);
+            if (s.elsewhere_pids)
+                parts.push('open in another terminal');
+            else if (openIds.has(s.session_id))
+                parts.push('open');
+            let detail = parts.filter(Boolean).join(' · ');
+            if (s.snippet)
+                detail += `\n${s.snippet.length > 110 ? s.snippet.slice(0, 110) + '…' : s.snippet}`;
+            const item = new SessionItem(title, detail, false);
+            item.connect('activate', () => openSession(s.session_id, s.elsewhere_pids, title));
+            this._add(item);
         }
-
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const fresh = new PopupMenu.PopupMenuItem('New session');
-        fresh.connect('activate', () => run(['--new', GLib.get_home_dir()]));
-        this.menu.addMenuItem(fresh);
-        const show = new PopupMenu.PopupMenuItem(data.codey_running ? 'Show codey' : 'Start codey');
-        show.connect('activate', () => run([]));
-        this.menu.addMenuItem(show);
     }
 
     destroy() {
         if (this._timer)
             GLib.source_remove(this._timer);
+        if (this._debounce)
+            GLib.source_remove(this._debounce);
         this._timer = null;
         super.destroy();
     }

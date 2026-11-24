@@ -20,10 +20,16 @@ Undocumented internals are only used to fill gaps:
 | Internal | Used for |
 |---|---|
 | `~/.claude/sessions/<pid>.json` | your `/rename` names as tab titles; the "already running in another terminal" guard; status of sessions outside codey; fallback if hooks stop arriving |
-| `~/.claude/projects/*/<id>.jsonl` | folder and title for sessions reopened by id from the menu; the recent list |
+| `~/.claude/projects/*/<id>.jsonl` | folder and title for sessions reopened by id from the menu; the recent list; session search (message text) |
 | `CLAUDECODE`, `CLAUDE_CODE_*` env vars | removed so sessions started from inside a Claude session save their transcripts |
 
 **Self-checks:** at startup codey checks these internals (fields, formats, the `claude` version), and while running it checks that hooks arrive and agree with the sessions files. Problems show as a banner in the window (Details lists them), as a warning in the GNOME menu, and in `codey doctor`, which works with or without a running codey.
+
+## Sessions menu and search
+
+The list button next to New session (or Ctrl+Shift+F) opens the same menu as the GNOME extension: open tabs with status, recent sessions, and a search field. Plain search matches session names (your `/rename` name or Claude's title), folder and id. **Deep** searches what was said: your messages and Claude's replies, without tool output or system text, showing match counts and a snippet. Click a result to switch to its tab or open it. The extension's menu has the same field and a Deep switch. From a shell: `codey search [--deep] [--json] <words>`.
+
+Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the conversation text of each session, updated incrementally (only new bytes are read) at startup and on every search. It mirrors Claude Code's session files: when Claude Code deletes a session (by default after ~30 days), its index entry is deleted on the next update.
 
 ## Restarting on a new build
 
@@ -56,6 +62,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 | Ctrl+Shift+R | Restart an ended session |
 | Ctrl+Shift+C / V | Copy / paste |
 | Ctrl+Shift+P | Show or hide the stage |
+| Ctrl+Shift+F | Sessions menu and search |
 | Shift+Enter | Newline in the Claude prompt |
 | Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |

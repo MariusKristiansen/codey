@@ -2,7 +2,9 @@ mod claude;
 mod doctor;
 mod ipc;
 mod mcp;
+mod menu;
 mod pane;
+mod search;
 mod stage;
 mod state;
 
@@ -741,6 +743,13 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             app.cancel_restart();
         }
     });
+    let sessions_button = menu::build(&app);
+    header.pack_start(&sessions_button);
+    let sessions_action = gio::SimpleAction::new("sessions-menu", None);
+    let sb = sessions_button.clone();
+    sessions_action.connect_activate(move |_, _| sb.popup());
+    window.add_action(&sessions_action);
+    gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {
         if let Some(app) = weak.upgrade()
@@ -879,6 +888,9 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     app.sync_pane_button();
     app.stage_gc();
     app.run_static_checks();
+    glib::spawn_future_local(async {
+        let _ = gio::spawn_blocking(search::update_index).await;
+    });
 
     let weak = Rc::downgrade(&app);
     glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
@@ -1074,6 +1086,18 @@ fn usage() {
 fn main() -> glib::ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
+        Some("search") => {
+            return match search::cli(&argv[1..]) {
+                Ok(out) => {
+                    print!("{out}");
+                    glib::ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("codey: {e}");
+                    glib::ExitCode::FAILURE
+                }
+            };
+        }
         Some("hook") => {
             ipc::hook(argv.get(1).map(String::as_str).unwrap_or_default());
             return glib::ExitCode::SUCCESS;
