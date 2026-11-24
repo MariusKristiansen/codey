@@ -83,12 +83,12 @@ function openSession(sessionId, pids, title) {
 function ago(seconds) {
     const d = Math.max(0, Date.now() / 1000 - seconds);
     if (d < 60)
-        return 'now';
+        return 'just now';
     if (d < 3600)
-        return `${Math.floor(d / 60)} min`;
+        return `${Math.floor(d / 60)} min ago`;
     if (d < 86400)
-        return `${Math.floor(d / 3600)} h`;
-    return `${Math.floor(d / 86400)} d`;
+        return `${Math.floor(d / 3600)} h ago`;
+    return `${Math.floor(d / 86400)} d ago`;
 }
 
 function folder(path) {
@@ -97,24 +97,41 @@ function folder(path) {
     const home = GLib.get_home_dir();
     if (path === home)
         return '';
-    return path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+    const display = path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+    const parts = display.split('/').filter(Boolean);
+    return parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : display;
 }
+
+const STATUS_COLOR = {busy: '#f0c674', attention: '#e8875f', idle: 'rgba(255,255,255,0.3)'};
 
 const SessionItem = GObject.registerClass(
 class SessionItem extends PopupMenu.PopupBaseMenuItem {
-    _init(title, detail, busy) {
-        super._init();
-        const box = new St.BoxLayout({vertical: true, x_expand: true});
-        box.add_child(new St.Label({text: title, style: 'font-weight: bold;'}));
-        if (detail)
-            box.add_child(new St.Label({text: detail, style: 'font-size: 0.85em; color: #9a9a9a;'}));
-        this.add_child(box);
-        if (busy) {
+    _init(title, detail, {status = null, current = false, pill = null, pillAttention = false} = {}) {
+        super._init({style: 'padding-top: 6px; padding-bottom: 6px;'});
+        if (status) {
             this.add_child(new St.Label({
-                text: 'working…',
+                text: '●',
                 y_align: Clutter.ActorAlign.CENTER,
-                style: 'font-size: 0.85em; color: #e7c547;',
+                style: `font-size: 0.7em; margin-right: 4px; color: ${STATUS_COLOR[status]};`,
             }));
+        }
+        const box = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        box.add_child(new St.Label({text: title}));
+        if (detail) {
+            const d = new St.Label({text: detail, style: 'font-size: 0.85em; color: rgba(255,255,255,0.55);'});
+            d.clutter_text.line_wrap = true;
+            box.add_child(d);
+        }
+        this.add_child(box);
+        if (pill) {
+            this.add_child(new St.Label({
+                text: pill,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: `font-size: 0.8em; padding: 1px 8px; border-radius: 999px; margin-left: 8px; background-color: ${pillAttention ? 'rgba(232,135,95,0.3)' : 'rgba(255,255,255,0.1)'};`,
+            }));
+        }
+        if (current) {
+            this.add_child(new St.Icon({icon_name: 'object-select-symbolic', icon_size: 14, y_align: Clutter.ActorAlign.CENTER, style: 'margin-left: 8px;'}));
         }
     }
 });
@@ -291,9 +308,9 @@ class Indicator extends PanelMenu.Button {
         if (openTabs.length) {
             this._section(data.codey_running ? 'Open tabs' : 'Tabs (reopen with codey)');
             for (const tab of openTabs) {
-                const detail = [folder(tab.cwd), tab.elsewhere_pids ? 'open in another terminal' : '']
-                    .filter(Boolean).join(' · ');
-                const item = new SessionItem(tab.title, detail, tab.status === 'busy');
+                const status = tab.attention ? 'attention' : tab.status === 'busy' ? 'busy' : 'idle';
+                const pill = tab.elsewhere_pids ? 'in another terminal' : status === 'attention' ? 'needs you' : status === 'busy' ? 'working…' : null;
+                const item = new SessionItem(tab.title, folder(tab.cwd), {status, current: tab.selected, pill, pillAttention: status === 'attention'});
                 item.connect('activate', () => openSession(tab.session_id, tab.elsewhere_pids, tab.title));
                 this._add(item);
             }
@@ -303,22 +320,19 @@ class Indicator extends PanelMenu.Button {
         const list = this._hits
             ? this._hits.filter(h => deepSearch || !openIds.has(h.session_id)).slice(0, 25)
             : data.recent;
-        this._section(!q ? 'Recent sessions' : deepSearch ? `Sessions mentioning "${this._query}"` : `Sessions named like "${this._query}"`);
+        this._section(!q ? 'Recent sessions' : deepSearch ? `Sessions mentioning “${this._query}”` : `Sessions matching “${this._query}”`);
         if (!list.length)
             this._sections.addMenuItem(new PopupMenu.PopupMenuItem(this._hits ? 'No sessions found' : 'Searching…', {reactive: false}));
         for (const s of list) {
-            const title = s.title ?? 'untitled';
+            const title = s.title ?? 'Untitled session';
             const parts = [folder(s.cwd), ago(s.modified)];
             if (deepSearch && s.matches)
                 parts.push(`${s.matches} match${s.matches === 1 ? '' : 'es'}`);
-            if (s.elsewhere_pids)
-                parts.push('open in another terminal');
-            else if (openIds.has(s.session_id))
-                parts.push('open');
             let detail = parts.filter(Boolean).join(' · ');
             if (s.snippet)
                 detail += `\n${s.snippet.length > 110 ? s.snippet.slice(0, 110) + '…' : s.snippet}`;
-            const item = new SessionItem(title, detail, false);
+            const pill = s.elsewhere_pids ? 'in another terminal' : openIds.has(s.session_id) ? 'open' : null;
+            const item = new SessionItem(title, detail, {pill});
             item.connect('activate', () => openSession(s.session_id, s.elsewhere_pids, title));
             this._add(item);
         }
