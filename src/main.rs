@@ -431,11 +431,11 @@ impl App {
             } else {
                 if tab.running.get()
                     && tab.started.get().elapsed() > Duration::from_secs(20)
-                    && live.is_some()
+                    && live.is_some_and(|s| s.busy())
                 {
                     self.runtime_finding(doctor::Finding::problem(
                         "hooks",
-                        format!("no hook events from tab \"{}\" after 20 s; codey falls back to the sessions files", tab.page.title()),
+                        format!("tab \"{}\": claude is running a turn but no hook events arrived; codey falls back to the sessions files", tab.uid),
                     ));
                 }
                 let Some(s) = live else { continue };
@@ -465,6 +465,16 @@ impl App {
     }
 
     fn apply_hook(&self, tab: &Rc<Tab>, event: &str, data: &serde_json::Value) {
+        if !tab.hooks_seen.get() {
+            let marker = format!("tab \"{}\":", tab.uid);
+            let before = self.runtime_findings.borrow().len();
+            self.runtime_findings
+                .borrow_mut()
+                .retain(|f| !(f.area == "hooks" && f.detail.starts_with(&marker)));
+            if self.runtime_findings.borrow().len() != before {
+                self.update_doctor_banner();
+            }
+        }
         tab.hooks_seen.set(true);
         let field = |k: &str| data.get(k).and_then(|v| v.as_str()).map(str::to_string);
         {
