@@ -32,6 +32,10 @@ pub struct Entry {
     #[serde(default)]
     pub note: Option<Note>,
     pub created: u64,
+    #[serde(default)]
+    pub expired: bool,
+    #[serde(default)]
+    pub oversize: bool,
 }
 
 impl Entry {
@@ -149,16 +153,26 @@ impl Store {
         (id, n)
     }
 
-    pub fn add(&mut self, path: &Path, title: Option<&str>, live: bool) -> Result<Entry, String> {
+    pub fn add(&mut self, path: &Path, title: Option<&str>, live: bool, max_file: u64) -> Result<Entry, String> {
         if !path.is_file() {
             return Err(format!("not a file: {}", path.display()));
+        }
+        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let oversize = size > max_file;
+        if oversize && kind_of(path) == "video" && !path.starts_with("/tmp") {
+            return Err(format!(
+                "{} is {}, over the stage's {} snapshot limit, and a video outside /tmp has to be snapshotted to play. Make a smaller preview or put it under /tmp.",
+                path.display(),
+                human(size),
+                human(max_file)
+            ));
         }
         let _ = fs::create_dir_all(&self.dir);
         let (id, n) = self.next();
         let kind = kind_of(path);
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
         let title = title.map(str::to_string).unwrap_or_else(|| name.clone());
-        let file = if (live && kind != "video") || kind == "html" {
+        let file = if (live && kind != "video") || kind == "html" || oversize {
             path.to_string_lossy().into_owned()
         } else if kind == "markdown" || kind == "text" {
             let html = to_html(kind, path, &title).ok_or_else(|| format!("cannot read {}", path.display()))?;
@@ -181,6 +195,8 @@ impl Store {
             version: 0,
             note: None,
             created: now(),
+            expired: false,
+            oversize,
         };
         self.entries.push(entry.clone());
         self.save();
@@ -205,4 +221,181 @@ impl Store {
         self.save();
         Some(e)
     }
+}
+
+pub struct Limits {
+    pub max_total: u64,
+    pub keep_per_tab: usize,
+    pub orphan_secs: u64,
+    pub max_file: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Meta {
+    #[serde(default)]
+    sessions: Vec<String>,
+    #[serde(default)]
+    orphaned_at: Option<u64>,
+}
+
+const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+pub fn gb(v: f64) -> u64 {
+    (v.max(0.0) * GB) as u64
+}
+
+pub fn human(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= 1024.0 * 1024.0 {
+        format!("{:.0} MB", b / 1024.0 / 1024.0)
+    } else {
+        format!("{:.0} KB", b / 1024.0)
+    }
+}
+
+fn meta_path(key: &str) -> PathBuf {
+    media_root().join(key).join("meta.json")
+}
+
+fn load_meta(key: &str) -> Meta {
+    fs::read_to_string(meta_path(key))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_meta(key: &str, meta: &Meta) {
+    let path = meta_path(key);
+    if let Some(dir) = path.parent()
+        && dir.is_dir()
+        && let Ok(text) = serde_json::to_string_pretty(meta)
+    {
+        let _ = fs::write(path, text);
+    }
+}
+
+pub fn note_session(key: &str, session_id: &str) {
+    let mut meta = load_meta(key);
+    if !meta.sessions.iter().any(|s| s == session_id) {
+        meta.sessions.push(session_id.to_string());
+        save_meta(key, &meta);
+    }
+}
+
+pub fn mark_orphaned(key: &str) {
+    let mut meta = load_meta(key);
+    meta.orphaned_at = Some(now());
+    save_meta(key, &meta);
+}
+
+pub fn find_by_session(session_id: &str) -> Option<String> {
+    fs::read_dir(media_root())
+        .ok()?
+        .flatten()
+        .filter_map(|d| d.file_name().into_string().ok())
+        .find(|key| load_meta(key).sessions.iter().any(|s| s == session_id))
+}
+
+fn dir_size(path: &Path) -> u64 {
+    fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+pub struct GcResult {
+    pub total: u64,
+    pub changed: Vec<String>,
+}
+
+pub fn gc(limits: &Limits, open_keys: &[String]) -> GcResult {
+    let root = media_root();
+    let keys: Vec<String> = fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|d| d.path().is_dir())
+        .filter_map(|d| d.file_name().into_string().ok())
+        .collect();
+    for key in &keys {
+        let mut meta = load_meta(key);
+        if open_keys.contains(key) {
+            if meta.orphaned_at.take().is_some() {
+                save_meta(key, &meta);
+            }
+        } else {
+            match meta.orphaned_at {
+                None => {
+                    meta.orphaned_at = Some(now());
+                    save_meta(key, &meta);
+                }
+                Some(t) if now().saturating_sub(t) > limits.orphan_secs => {
+                    let _ = fs::remove_dir_all(root.join(key));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    let mut total = dir_size(&root);
+    let mut changed = Vec::new();
+    if total <= limits.max_total {
+        return GcResult { total, changed };
+    }
+    let mut stores: Vec<Store> = fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| d.file_name().into_string().ok())
+        .map(|key| Store::open(&key))
+        .collect();
+    let mut candidates: Vec<(u64, usize, u64, u64)> = Vec::new();
+    for (si, store) in stores.iter().enumerate() {
+        let key = store.dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let protected_from = if open_keys.contains(&key) {
+            store.entries.len().saturating_sub(limits.keep_per_tab)
+        } else {
+            usize::MAX
+        };
+        for (i, e) in store.entries.iter().enumerate() {
+            let snapshot = Path::new(&e.file).starts_with(&store.dir);
+            if e.expired || !snapshot || i >= protected_from {
+                continue;
+            }
+            let size = fs::metadata(&e.file).map(|m| m.len()).unwrap_or(0);
+            candidates.push((e.created, si, e.id, size));
+        }
+    }
+    candidates.sort();
+    let mut touched = vec![false; stores.len()];
+    for (_, si, id, size) in candidates {
+        if total <= limits.max_total {
+            break;
+        }
+        let store = &mut stores[si];
+        if let Some(e) = store.entries.iter_mut().find(|e| e.id == id) {
+            if fs::remove_file(&e.file).is_ok() {
+                total = total.saturating_sub(size);
+            }
+            e.expired = true;
+            touched[si] = true;
+        }
+    }
+    for (si, store) in stores.iter().enumerate() {
+        if touched[si] {
+            store.save();
+            if let Some(key) = store.dir.file_name().and_then(|n| n.to_str()) {
+                changed.push(key.to_string());
+            }
+        }
+    }
+    GcResult { total, changed }
 }

@@ -36,6 +36,7 @@ struct Tab {
     store: RefCell<Option<stage::Store>>,
     notes: RefCell<Vec<String>>,
     prompt_dirty: Cell<bool>,
+    linked: RefCell<Option<(String, String)>>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
@@ -57,6 +58,7 @@ struct App {
     tab_seq: Cell<u64>,
     pane_button: gtk::ToggleButton,
     syncing_button: Cell<bool>,
+    stage_total: Cell<u64>,
 }
 
 fn shell() -> String {
@@ -219,6 +221,7 @@ impl App {
             store: RefCell::new(None),
             notes: RefCell::new(Vec::new()),
             prompt_dirty: Cell::new(false),
+            linked: RefCell::new(None),
             monitors: RefCell::new(Vec::new()),
         });
         self.tabs.borrow_mut().push(tab.clone());
@@ -336,6 +339,7 @@ impl App {
                 tab.page.set_needs_attention(true);
             }
             tab.was_busy.set(busy);
+            self.link_session(tab);
             if !busy {
                 self.deliver_notes(tab);
             }
@@ -365,7 +369,7 @@ impl App {
                     session_id: Some(session_id.to_string()),
                     args: self.config.claude_args.clone(),
                     name: info.and_then(|i| i.title),
-                    media: None,
+                    media: stage::find_by_session(session_id),
                     pane_open: false,
                 };
                 self.open_tab(record, true);
@@ -472,6 +476,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         tab_seq: Cell::new(0),
         pane_button: pane_button.clone(),
         syncing_button: Cell::new(false),
+        stage_total: Cell::new(0),
     });
     let weak = Rc::downgrade(&app);
     pane_button.connect_toggled(move |_| {
@@ -536,6 +541,18 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             for uid in closed {
                 app.cancel_asks(&uid);
             }
+            if !app.quitting.get() {
+                let media: Vec<String> = app
+                    .tabs
+                    .borrow()
+                    .iter()
+                    .filter(|t| &t.page == page)
+                    .filter_map(|t| t.record.borrow().media.clone())
+                    .collect();
+                for key in media {
+                    stage::mark_orphaned(&key);
+                }
+            }
             app.tabs.borrow_mut().retain(|t| &t.page != page);
             if !app.quitting.get() {
                 app.save_if_changed();
@@ -584,6 +601,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 
     app.restoring.set(false);
     app.sync_pane_button();
+    app.stage_gc();
 
     let weak = Rc::downgrade(&app);
     glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {

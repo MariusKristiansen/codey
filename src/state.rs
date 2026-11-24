@@ -35,6 +35,10 @@ pub struct Config {
     pub font: String,
     pub claude_args: Vec<String>,
     pub scrollback_lines: i64,
+    pub stage_max_gb: f64,
+    pub stage_keep_per_tab: usize,
+    pub stage_orphan_days: u64,
+    pub stage_max_file_gb: f64,
 }
 
 impl Default for Config {
@@ -43,6 +47,10 @@ impl Default for Config {
             font: "Monospace 11".into(),
             claude_args: vec!["--enable-auto-mode".into()],
             scrollback_lines: 100_000,
+            stage_max_gb: 5.0,
+            stage_keep_per_tab: 10,
+            stage_orphan_days: 14,
+            stage_max_file_gb: 1.0,
         }
     }
 }

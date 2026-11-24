@@ -19,6 +19,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 
 - Claude puts things there with its `show`, `watch` and `ask` tools. codey starts every session with `--mcp-config` pointing at `codey mcp`, so sessions inside codey get these tools, plus instructions telling them to use the stage, and nothing else changes for sessions elsewhere. From Bash: `codey show <file> [--title T]`, `codey watch <file>`, `codey ask <question> <option> <option> ...` (option: `label` or `label::image.png`). Tabs carry `CODEY_TAB` and `CODEY_SOCKET` in their environment.
 - **History strip:** every `show` adds an entry. The file is snapshotted (videos copied), so an output that's later overwritten stays in the history. History is kept per tab across restarts, in `~/.local/state/codey/media/<key>/`. `watch` entries are marked LIVE and reload when the file changes.
+- **Cleanup:** the whole history stays under `stage_max_gb` (default 5). When a `show` goes over, the oldest snapshots across all tabs are deleted first, except the last `stage_keep_per_tab` (default 10) entries of each open tab. A cleaned-up entry stays in the strip as "expired", with its number, title and note. Closing a tab marks its history orphaned; orphans are deleted after `stage_orphan_days` (default 14), and reopening the session (GNOME menu or `codey --session`) within that time brings the history back, because history is linked to the sessions that used it. Files over `stage_max_file_gb` (default 1) aren't copied: they're shown in place, except videos outside `/tmp`, which are refused (WebKit's sandbox can't play them in place). Cleanup runs at startup and after each `show`; the STAGE label's tooltip shows the total.
 - **Mark:** on an image or video, press Mark, drag a box and write a note. Other entries get a plain note. The note goes into Claude's prompt as `[codey] <name> on #N "title" (region x, y, w×h px): text`, with the file paths. It's submitted only when Claude is idle and the prompt is empty; otherwise a banner shows it waiting, and Send now pastes it (pressing Enter only when the prompt is empty).
 - **Compare:** with an image showing, press Compare and click another image for a split slider. Ctrl+click two thumbnails also works.
 - **Ask:** Claude shows options (with images) and waits; your click is its answer.
@@ -46,7 +47,15 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - Config (optional): `~/.config/codey/config.json`
 
 ```json
-{ "font": "Monospace 11", "claude_args": ["--enable-auto-mode"], "scrollback_lines": 100000 }
+{
+  "font": "Monospace 11",
+  "claude_args": ["--enable-auto-mode"],
+  "scrollback_lines": 100000,
+  "stage_max_gb": 5,
+  "stage_keep_per_tab": 10,
+  "stage_orphan_days": 14,
+  "stage_max_file_gb": 1
+}
 ```
 
 `claude_args` are used for new tabs; restored tabs reuse the flags their session was started with.

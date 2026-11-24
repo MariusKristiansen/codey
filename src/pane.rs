@@ -110,7 +110,7 @@ impl App {
                 let live = cmd == "watch";
                 let added = {
                     let mut store = self.ensure_store(&tab);
-                    store.add(&path, req["title"].as_str(), live)
+                    store.add(&path, req["title"].as_str(), live, self.limits().max_file)
                 };
                 match added {
                     Ok(entry) => {
@@ -119,6 +119,7 @@ impl App {
                         }
                         self.js(&tab, &format!("codey.add({})", entry.to_js()));
                         self.show_pane(&tab);
+                        self.stage_gc();
                         Some(json!({ "ok": true, "n": entry.n, "id": entry.id }))
                     }
                     Err(e) => err(e),
@@ -160,6 +161,57 @@ impl App {
                 None
             }
             other => err(format!("unknown command {other}")),
+        }
+    }
+
+    pub(crate) fn limits(&self) -> stage::Limits {
+        stage::Limits {
+            max_total: stage::gb(self.config.stage_max_gb),
+            keep_per_tab: self.config.stage_keep_per_tab,
+            orphan_secs: self.config.stage_orphan_days * 86_400,
+            max_file: stage::gb(self.config.stage_max_file_gb),
+        }
+    }
+
+    fn usage_text(&self) -> String {
+        format!(
+            "Stage history: {} of {}",
+            stage::human(self.stage_total.get()),
+            stage::human(stage::gb(self.config.stage_max_gb))
+        )
+    }
+
+    pub(crate) fn stage_gc(&self) {
+        let open_keys: Vec<String> = self.tabs.borrow().iter().filter_map(|t| t.record.borrow().media.clone()).collect();
+        let result = stage::gc(&self.limits(), &open_keys);
+        self.stage_total.set(result.total);
+        let usage = Value::String(self.usage_text());
+        for tab in self.tabs.borrow().iter() {
+            let key = tab.record.borrow().media.clone();
+            if let Some(key) = key.filter(|k| result.changed.contains(k)) {
+                let store = Store::open(&key);
+                let entries: Vec<Value> = store.entries.iter().map(Entry::to_js).collect();
+                *tab.store.borrow_mut() = Some(store);
+                if tab.web.borrow().is_some() {
+                    tab_js(tab, &format!("codey.reset({})", Value::Array(entries)));
+                }
+            }
+            if tab.web.borrow().is_some() {
+                tab_js(tab, &format!("codey.usage({usage})"));
+            }
+        }
+    }
+
+    pub(crate) fn link_session(&self, tab: &Rc<Tab>) {
+        let (key, session) = {
+            let r = tab.record.borrow();
+            (r.media.clone(), r.session_id.clone())
+        };
+        let (Some(key), Some(session)) = (key, session) else { return };
+        let pair = (key.clone(), session.clone());
+        if tab.linked.borrow().as_ref() != Some(&pair) {
+            stage::note_session(&key, &session);
+            *tab.linked.borrow_mut() = Some(pair);
         }
     }
 
@@ -284,6 +336,7 @@ impl App {
             "ready" => {
                 tab.web_ready.set(true);
                 run_js(tab, &format!("codey.token = {}", Value::String(tab.web_token.clone())));
+                run_js(tab, &format!("codey.usage({})", Value::String(self.usage_text())));
                 let entries: Vec<Value> = tab
                     .store
                     .borrow()

@@ -82,8 +82,10 @@ button { font: inherit; }
     const b = document.createElement('button');
     b.className = 'th'; b.dataset.id = e.id;
     const pv = document.createElement('div'); pv.className = 'pv';
-    if (e.kind === 'image') { const i = document.createElement('img'); i.src = src(e); i.loading = 'lazy'; pv.appendChild(i); }
+    if (e.expired) pv.textContent = 'expired';
+    else if (e.kind === 'image') { const i = document.createElement('img'); i.src = src(e); i.loading = 'lazy'; pv.appendChild(i); }
     else pv.textContent = e.kind;
+    if (e.expired) b.style.opacity = '.55';
     const s = document.createElement('span'); s.textContent = `#${e.n} ${e.title}`;
     b.append(pv, s);
     if (e.live) { const l = document.createElement('i'); l.className = 'live'; l.textContent = 'LIVE'; b.appendChild(l); }
@@ -93,7 +95,7 @@ button { font: inherit; }
         sel = sel.includes(e.id) ? sel.filter(x => x !== e.id) : [...sel, e.id].slice(-2);
         if (mode === 'compare' && sel.length === 2) showCompare(); else refresh();
       } else if (mode === 'pick') {
-        if (e.kind !== 'image' || e.id === current) return;
+        if (e.kind !== 'image' || e.expired || e.id === current) return;
         sel = [current, e.id];
         showCompare();
       } else show(e.id);
@@ -114,12 +116,13 @@ button { font: inherit; }
       t.classList.toggle('on', mode === 'view' && current === id);
       t.classList.toggle('sel', sel.includes(id));
     });
-    const two = sel.length === 2 && sel.every(id => byId(id)?.kind === 'image');
-    const canPick = mode === 'view' && byId(current)?.kind === 'image' && entries.filter(x => x.kind === 'image').length > 1;
+    const img = x => x && x.kind === 'image' && !x.expired;
+    const two = sel.length === 2 && sel.every(id => img(byId(id)));
+    const canPick = mode === 'view' && img(byId(current)) && entries.filter(img).length > 1;
     cmpBtn.disabled = !(two || canPick || mode === 'compare' || mode === 'pick');
     cmpBtn.classList.toggle('on', mode === 'compare' || mode === 'pick');
     cmpBtn.textContent = mode === 'compare' ? 'Close compare' : mode === 'pick' ? 'Cancel' : two ? `Compare #${byId(sel[0]).n} / #${byId(sel[1]).n}` : 'Compare';
-    noteBtn.disabled = mode !== 'view' || current === null;
+    noteBtn.disabled = mode !== 'view' || current === null || !!byId(current)?.expired;
     noteBtn.textContent = visual(byId(current)) ? 'Mark' : 'Note';
     noteBtn.classList.toggle('on', marking);
   }
@@ -127,8 +130,13 @@ button { font: inherit; }
   function show(id) {
     const e = byId(id); if (!e) return;
     mode = 'view'; marking = false; current = id;
-    ttl.textContent = `#${e.n} · ${e.title}`;
+    ttl.textContent = `#${e.n} · ${e.title}` + (e.oversize ? ' · not snapshotted, shows the current file' : '');
     stage.innerHTML = '';
+    if (e.expired) {
+      const d = document.createElement('div'); d.className = 'empty';
+      d.textContent = `This snapshot was cleaned up to keep the stage history under its size limit.${e.note ? ' Your note: ' + e.note.text : ''}`;
+      stage.appendChild(d); refresh(); return;
+    }
     if (e.kind === 'image' || e.kind === 'video') {
       const m = document.createElement('div'); m.className = 'media';
       const el = document.createElement(e.kind === 'image' ? 'img' : 'video');
@@ -268,6 +276,7 @@ button { font: inherit; }
   $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
 
   window.codey = {
+    usage(text) { document.querySelector('.brand').title = `The stage: Claude shows its work here. ${text}`; },
     queued(n, why) {
       $('queue').hidden = n === 0;
       const what = n === 1 ? '1 note' : `${n} notes`;
