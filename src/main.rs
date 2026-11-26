@@ -760,10 +760,19 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     grip.add_css_class("codey-grip");
     grip.set_cursor_from_name(Some("grab"));
     tab_row.append(&grip);
-    let tab_fit = fitbox::FitBox::new(&tab_bar);
+    let tab_fit = {
+        let view = view.clone();
+        let bar = tab_bar.clone();
+        fitbox::FitBox::new(&tab_bar, move || {
+            let tab = fitbox::first_by_css_name(bar.upcast_ref(), "tab");
+            let natural = tab.map_or(menu::TAB_WIDTH, |t| t.measure(gtk::Orientation::Horizontal, -1).1);
+            view.n_pages() * (menu::TAB_WIDTH - natural).max(0)
+        })
+    };
     let tab_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tab_frame.add_css_class("codey-tabframe");
     tab_frame.set_overflow(gtk::Overflow::Hidden);
+    tab_frame.set_hexpand(true);
     tab_frame.append(&tab_fit);
     tab_row.append(&tab_frame);
     view.connect_n_pages_notify(move |_| {
@@ -779,17 +788,12 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     });
     let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     tab_actions.set_valign(gtk::Align::Center);
-    tab_actions.set_margin_start(4);
+    tab_actions.set_margin_start(0);
     tab_actions.set_margin_end(2);
     tab_frame.append(&tab_actions);
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    tab_row.append(&spacer);
-    let toolbar_edge = gtk::Separator::new(gtk::Orientation::Vertical);
-    toolbar_edge.add_css_class("codey-toolbar-edge");
-    tab_row.append(&toolbar_edge);
     let tab_list = menu::tab_list(&view);
     tab_list.set_valign(gtk::Align::Center);
+    tab_list.set_margin_start(6);
     tab_list.set_has_frame(false);
     tab_list.add_css_class("codey-tablist");
     tab_row.append(&tab_list);

@@ -23,11 +23,27 @@ fn scrolled_shortfall(w: &gtk::Widget) -> i32 {
     sum
 }
 
+pub fn first_by_css_name(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    let mut c = w.first_child();
+    while let Some(x) = c {
+        if x.css_name() == name {
+            return Some(x);
+        }
+        if let Some(found) = first_by_css_name(&x, name) {
+            return Some(found);
+        }
+        c = x.next_sibling();
+    }
+    None
+}
+
 mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct FitBox;
+    pub struct FitBox {
+        pub extra: std::cell::RefCell<Option<Box<dyn Fn() -> i32>>>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for FitBox {
@@ -49,7 +65,8 @@ mod imp {
             let Some(child) = self.obj().first_child() else { return (0, 0, -1, -1) };
             let (min, nat, _, _) = child.measure(orientation, for_size);
             if orientation == gtk::Orientation::Horizontal {
-                (min, natural_width(&child).max(min), -1, -1)
+                let extra = self.extra.borrow().as_ref().map_or(0, |f| f());
+                (min, (natural_width(&child) + extra).max(min), -1, -1)
             } else {
                 (min, nat, -1, -1)
             }
@@ -70,8 +87,9 @@ glib::wrapper! {
 }
 
 impl FitBox {
-    pub fn new(child: &impl IsA<gtk::Widget>) -> Self {
+    pub fn new(child: &impl IsA<gtk::Widget>, extra: impl Fn() -> i32 + 'static) -> Self {
         let b: Self = glib::Object::new();
+        b.imp().extra.replace(Some(Box::new(extra)));
         child.set_parent(&b);
         b
     }

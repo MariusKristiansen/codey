@@ -21,21 +21,22 @@ headerbar.codey-header > windowhandle > box { padding-bottom: 0; }
 .codey-tabs > revealer > box { padding: 0; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
 headerbar.codey-header > windowhandle { padding-bottom: 0; }
 headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
-.codey-tabs tabbox { padding: 0 6px 0 0; min-height: 0; }
+.codey-tabs tabbox { padding: 0; min-height: 0; }
 .codey-tabs tabbox > separator { opacity: 0; }
 .codey-tablist > button { background: none; box-shadow: none; }
 .codey-tablist > button:hover { background-color: alpha(currentColor, 0.07); }
 .codey-tablist > button:checked { background-color: alpha(currentColor, 0.12); }
-.codey-tabframe { margin-top: 4px; padding: 0 4px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 10px 10px 0 0; background-color: alpha(black, 0.08); }
+.codey-tabframe { margin-top: 4px; padding: 0; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 10px 10px 0 0; background-color: alpha(black, 0.08); }
 .codey-grip { border-radius: 5px; background-color: alpha(currentColor, 0.04); background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); background-size: 6px 6px; background-position: center; }
-.codey-toolbar-edge { margin: 10px 8px 8px 12px; background-color: alpha(currentColor, 0.18); }
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
-.codey-tabs tab { min-width: 190px; min-height: 34px; margin: 4px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
+.codey-tabs tab { min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
 .codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
 .codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected { opacity: 1; background-color: #282c34; border-color: alpha(currentColor, 0.22); }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 ";
+
+pub const TAB_WIDTH: i32 = 200;
 
 pub fn install_css(display: &gtk::gdk::Display) {
     let css = gtk::CssProvider::new();
