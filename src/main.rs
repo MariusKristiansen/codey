@@ -749,6 +749,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     tab_bar.set_valign(gtk::Align::Fill);
     let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tab_row.set_hexpand(true);
+    let grip = gtk::Box::builder()
+        .width_request(18)
+        .height_request(22)
+        .valign(gtk::Align::Center)
+        .margin_start(2)
+        .margin_end(6)
+        .tooltip_text("Drag here to move the window")
+        .build();
+    grip.add_css_class("codey-grip");
+    grip.set_cursor_from_name(Some("grab"));
+    tab_row.append(&grip);
     let tab_fit = fitbox::FitBox::new(&tab_bar);
     tab_row.append(&tab_fit);
     view.connect_n_pages_notify(move |_| {

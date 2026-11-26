@@ -26,6 +26,7 @@ headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding
 .codey-tablist > button { background: none; box-shadow: none; }
 .codey-tablist > button:hover { background-color: alpha(currentColor, 0.07); }
 .codey-tablist > button:checked { background-color: alpha(currentColor, 0.12); }
+.codey-grip { border-radius: 5px; background-color: alpha(currentColor, 0.04); background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); background-size: 6px 6px; background-position: center; }
 .codey-toolbar-edge { margin: 10px 8px 8px 12px; background-color: alpha(currentColor, 0.18); }
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
 .codey-tabs tab { min-width: 190px; min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
