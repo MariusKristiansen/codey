@@ -158,9 +158,7 @@ impl App {
         }
         let mut cmd = vec!["exec".to_string(), "claude".to_string()];
         cmd.extend(record.args.iter().cloned());
-        let exe = std::env::current_exe()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "codey".into());
+        let exe = exe_path().to_string_lossy().into_owned();
         let socket = ipc::socket_path().to_string_lossy().into_owned();
         let mcp = serde_json::json!({ "mcpServers": { "codey": {
             "command": exe, "args": ["mcp"], "env": { "CODEY_TAB": tab.uid, "CODEY_SOCKET": socket }
@@ -1367,17 +1365,18 @@ fn main() -> glib::ExitCode {
     let code = gapp.run();
     if RESTART.load(Ordering::SeqCst) {
         use std::os::unix::process::CommandExt;
-        let exe = std::env::current_exe()
-            .map(|p| {
-                PathBuf::from(
-                    p.to_string_lossy()
-                        .trim_end_matches(" (deleted)")
-                        .to_string(),
-                )
-            })
-            .unwrap_or_else(|_| PathBuf::from("codey"));
+        let exe = exe_path();
         let err = std::process::Command::new(&exe).exec();
         eprintln!("codey: restart failed: {err}");
     }
     code
+}
+
+/// Our own binary. After `cargo install` replaces it while we run, Linux
+/// reports the old inode as "<path> (deleted)"; the path itself holds the new
+/// build, which is what hooks, the MCP server and restarts should run.
+fn exe_path() -> PathBuf {
+    std::env::current_exe()
+        .map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(" (deleted)")))
+        .unwrap_or_else(|_| PathBuf::from("codey"))
 }
