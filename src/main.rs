@@ -53,6 +53,8 @@ struct Tab {
     js_errors: RefCell<Vec<String>>,
     linked: RefCell<Option<(String, String)>>,
     hooks_seen: Cell<bool>,
+    /// (sessions-file id, hook id) known to be a continuation, not a mismatch.
+    continued: RefCell<Option<(String, String)>>,
     started: Cell<std::time::Instant>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     overlay: gtk::Overlay,
@@ -185,7 +187,7 @@ impl App {
         };
         if let Some(id) = record.session_id.as_deref().filter(|id| resumable(id)) {
             cmd.push("--resume".into());
-            cmd.push(id.to_string());
+            cmd.push(claude::latest_continuation(id));
         }
         let pending = tab.record.borrow_mut().pending_note.take();
         if let Some(note) = pending {
@@ -317,6 +319,7 @@ impl App {
             js_errors: RefCell::new(Vec::new()),
             linked: RefCell::new(None),
             hooks_seen: Cell::new(false),
+            continued: RefCell::new(None),
             started: Cell::new(std::time::Instant::now()),
             monitors: RefCell::new(Vec::new()),
         });
@@ -464,7 +467,18 @@ impl App {
             if tab.hooks_seen.get() {
                 let hook_session = tab.record.borrow().session_id.clone();
                 if let Some(s) = live {
-                    if hook_session.as_deref().is_some_and(|h| h != s.session_id) {
+                    let continued = hook_session.as_deref().is_some_and(|h| {
+                        let pair = (s.session_id.clone(), h.to_string());
+                        if tab.continued.borrow().as_ref() == Some(&pair) {
+                            return true;
+                        }
+                        let yes = claude::continued_in(&s.session_id, h);
+                        if yes {
+                            *tab.continued.borrow_mut() = Some(pair);
+                        }
+                        yes
+                    });
+                    if !continued && hook_session.as_deref().is_some_and(|h| h != s.session_id) {
                         self.runtime_finding(doctor::Finding::problem(
                             "hooks vs sessions files",
                             format!(
@@ -614,7 +628,14 @@ impl App {
             Some("codey doctor"),
             Some(&doctor::report(&self.all_findings())),
         );
+        dialog.add_response("copy", "Copy");
         dialog.add_response("close", "Close");
+        dialog.set_default_response(Some("close"));
+        dialog.set_close_response("close");
+        let window = self.window.clone();
+        dialog.connect_response(Some("copy"), move |d, _| {
+            window.clipboard().set_text(&d.body());
+        });
         dialog.present(Some(&self.window));
     }
 

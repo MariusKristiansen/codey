@@ -278,3 +278,32 @@ pub fn head_of(path: &std::path::Path, bytes: u64) -> String {
 pub fn tail_of(path: &std::path::Path, bytes: u64) -> String {
     tail(path, bytes)
 }
+
+/// True when `older`'s transcript ends by handing over to `newer` (Claude
+/// writes a `continued-in` record and keeps the old id in its sessions file).
+pub fn continued_in(older: &str, newer: &str) -> bool {
+    older != newer && latest_continuation(older) == newer
+}
+
+/// Follows `continued-in` hand-overs from `id` to the session that carries on.
+pub fn latest_continuation(id: &str) -> String {
+    let mut id = id.to_string();
+    for _ in 0..16 {
+        let Some(next) = transcript_path(&id)
+            .map(|p| tail_of(&p, 64 * 1024))
+            .and_then(|t| {
+                t.lines().rev().find_map(|l| {
+                    let v: serde_json::Value = serde_json::from_str(l).ok()?;
+                    (v["type"] == "continued-in")
+                        .then(|| v["continuedInSessionId"].as_str().map(str::to_string))
+                        .flatten()
+                })
+            })
+            .filter(|n| has_transcript(n))
+        else {
+            break;
+        };
+        id = next;
+    }
+    id
+}
