@@ -1,5 +1,6 @@
 mod claude;
 mod doctor;
+mod fitbox;
 mod fixedbox;
 mod float;
 mod ipc;
@@ -742,13 +743,40 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         .icon_name("notifications-disabled-symbolic")
         .tooltip_text(float::quiet_hint(false))
         .build();
-    header.pack_end(&quiet_button);
-    tab_bar.set_hexpand(true);
+    header.set_show_start_title_buttons(false);
+    header.set_show_end_title_buttons(false);
     tab_bar.add_css_class("codey-tabs");
     tab_bar.set_valign(gtk::Align::Fill);
-    header.set_title_widget(Some(&tab_bar));
+    let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    tab_row.set_hexpand(true);
+    let tab_fit = fitbox::FitBox::new(&tab_bar);
+    tab_row.append(&tab_fit);
+    view.connect_n_pages_notify(move |_| {
+        let start = std::time::Instant::now();
+        tab_fit.add_tick_callback(move |w, _| {
+            w.queue_resize();
+            if start.elapsed() < std::time::Duration::from_millis(500) {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    });
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    tab_row.append(&spacer);
+    quiet_button.set_valign(gtk::Align::Center);
+    tab_row.append(&quiet_button);
+    let controls = gtk::WindowControls::new(gtk::PackType::End);
+    controls.set_margin_start(6);
+    tab_row.append(&controls);
+    header.set_title_widget(Some(&tab_row));
+    let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    tab_actions.set_valign(gtk::Align::Center);
+    tab_actions.set_margin_start(4);
     let tab_list = menu::tab_list(&view);
-    tab_bar.set_end_action_widget(Some(&tab_list));
+    tab_actions.append(&tab_list);
+    tab_bar.set_end_action_widget(Some(&tab_actions));
 
     let restart_banner = adw::Banner::builder()
         .button_label("Cancel")
@@ -812,29 +840,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         }
     });
     let sessions_button = menu::build(&app);
-    header.pack_start(&sessions_button);
-    let grip = gtk::Box::builder()
-        .width_request(56)
-        .height_request(22)
-        .valign(gtk::Align::Center)
-        .margin_start(6)
-        .margin_end(4)
-        .tooltip_text("Drag here to move the window")
-        .build();
-    grip.add_css_class("codey-grip");
-    grip.set_cursor_from_name(Some("grab"));
-    header.pack_start(&grip);
-    let css = gtk::CssProvider::new();
-    css.load_from_string(
-        ".codey-grip { border-radius: 6px; background-color: alpha(currentColor, 0.04); \
-         background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); \
-         background-size: 6px 6px; background-position: center; }",
-    );
-    gtk::style_context_add_provider_for_display(
-        &gtk::prelude::WidgetExt::display(&window),
-        &css,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
+    tab_actions.prepend(&sessions_button);
     menu::install_css(&gtk::prelude::WidgetExt::display(&window));
     install_icons(&gtk::prelude::WidgetExt::display(&window));
     let sessions_action = gio::SimpleAction::new("sessions-menu", None);

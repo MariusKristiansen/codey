@@ -21,7 +21,7 @@ headerbar.codey-header > windowhandle > box { padding-bottom: 0; }
 .codey-tabs > revealer > box { padding: 0; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
 headerbar.codey-header > windowhandle { padding-bottom: 0; }
 headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
-.codey-tabs tabbox { padding: 0 6px; min-height: 0; }
+.codey-tabs tabbox { padding: 0 6px 0 0; min-height: 0; }
 .codey-tabs tabbox > separator { opacity: 0; }
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
 .codey-tabs tab { min-width: 190px; min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
