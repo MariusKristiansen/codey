@@ -761,7 +761,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     grip.set_cursor_from_name(Some("grab"));
     tab_row.append(&grip);
     let tab_fit = fitbox::FitBox::new(&tab_bar);
-    tab_row.append(&tab_fit);
+    let tab_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    tab_frame.add_css_class("codey-tabframe");
+    tab_frame.set_overflow(gtk::Overflow::Hidden);
+    tab_frame.append(&tab_fit);
+    tab_row.append(&tab_frame);
     view.connect_n_pages_notify(move |_| {
         let start = std::time::Instant::now();
         tab_fit.add_tick_callback(move |w, _| {
@@ -773,6 +777,10 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             }
         });
     });
+    let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    tab_actions.set_valign(gtk::Align::Center);
+    tab_actions.set_margin_start(4);
+    tab_row.append(&tab_actions);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     tab_row.append(&spacer);
@@ -790,10 +798,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     controls.set_margin_start(6);
     tab_row.append(&controls);
     header.set_title_widget(Some(&tab_row));
-    let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    tab_actions.set_valign(gtk::Align::Center);
-    tab_actions.set_margin_start(4);
-    tab_bar.set_end_action_widget(Some(&tab_actions));
 
     let restart_banner = adw::Banner::builder()
         .button_label("Cancel")
