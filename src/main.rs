@@ -765,6 +765,14 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     tab_row.append(&spacer);
+    let toolbar_edge = gtk::Separator::new(gtk::Orientation::Vertical);
+    toolbar_edge.add_css_class("codey-toolbar-edge");
+    tab_row.append(&toolbar_edge);
+    let tab_list = menu::tab_list(&view);
+    tab_list.set_valign(gtk::Align::Center);
+    tab_list.set_has_frame(false);
+    tab_list.add_css_class("codey-tablist");
+    tab_row.append(&tab_list);
     quiet_button.set_valign(gtk::Align::Center);
     tab_row.append(&quiet_button);
     let controls = gtk::WindowControls::new(gtk::PackType::End);
@@ -774,8 +782,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     tab_actions.set_valign(gtk::Align::Center);
     tab_actions.set_margin_start(4);
-    let tab_list = menu::tab_list(&view);
-    tab_actions.append(&tab_list);
     tab_bar.set_end_action_widget(Some(&tab_actions));
 
     let restart_banner = adw::Banner::builder()

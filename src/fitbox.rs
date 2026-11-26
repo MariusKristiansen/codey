@@ -15,7 +15,7 @@ fn scrolled_shortfall(w: &gtk::Widget) -> i32 {
     let mut sum = 0;
     let mut c = w.first_child();
     while let Some(x) = c {
-        if x.is_visible() {
+        if x.is_visible() && !x.is::<gtk::Native>() {
             sum += scrolled_shortfall(&x);
         }
         c = x.next_sibling();

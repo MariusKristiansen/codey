@@ -23,6 +23,10 @@ headerbar.codey-header > windowhandle { padding-bottom: 0; }
 headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
 .codey-tabs tabbox { padding: 0 6px 0 0; min-height: 0; }
 .codey-tabs tabbox > separator { opacity: 0; }
+.codey-tablist > button { background: none; box-shadow: none; }
+.codey-tablist > button:hover { background-color: alpha(currentColor, 0.07); }
+.codey-tablist > button:checked { background-color: alpha(currentColor, 0.12); }
+.codey-toolbar-edge { margin: 10px 8px 8px 12px; background-color: alpha(currentColor, 0.18); }
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
 .codey-tabs tab { min-width: 190px; min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
 .codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
