@@ -780,7 +780,8 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     tab_actions.set_valign(gtk::Align::Center);
     tab_actions.set_margin_start(4);
-    tab_row.append(&tab_actions);
+    tab_actions.set_margin_end(2);
+    tab_frame.append(&tab_actions);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     tab_row.append(&spacer);
