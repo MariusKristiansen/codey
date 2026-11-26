@@ -3,35 +3,24 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 fn natural_width(w: &gtk::Widget) -> i32 {
-    if let Some(sw) = w.downcast_ref::<gtk::ScrolledWindow>() {
-        return sw.child().map_or(0, |c| c.measure(gtk::Orientation::Horizontal, -1).1);
-    }
-    if !w.is_visible() {
-        return 0;
-    }
-    let own = w.measure(gtk::Orientation::Horizontal, -1).1;
-    let mut children = 0;
-    let mut any_scrolled = false;
-    let mut c = w.first_child();
-    while let Some(x) = c {
-        if x.is::<gtk::ScrolledWindow>() || has_scrolled(&x) {
-            any_scrolled = true;
-        }
-        children += natural_width(&x);
-        c = x.next_sibling();
-    }
-    if any_scrolled { children + w.margin_start() + w.margin_end() } else { own }
+    w.measure(gtk::Orientation::Horizontal, -1).1 + scrolled_shortfall(w)
 }
 
-fn has_scrolled(w: &gtk::Widget) -> bool {
+fn scrolled_shortfall(w: &gtk::Widget) -> i32 {
+    if let Some(sw) = w.downcast_ref::<gtk::ScrolledWindow>() {
+        let own = sw.measure(gtk::Orientation::Horizontal, -1).1;
+        let content = sw.child().map_or(0, |c| c.measure(gtk::Orientation::Horizontal, -1).1);
+        return (content - own).max(0);
+    }
+    let mut sum = 0;
     let mut c = w.first_child();
     while let Some(x) = c {
-        if x.is::<gtk::ScrolledWindow>() || has_scrolled(&x) {
-            return true;
+        if x.is_visible() {
+            sum += scrolled_shortfall(&x);
         }
         c = x.next_sibling();
     }
-    false
+    sum
 }
 
 mod imp {
