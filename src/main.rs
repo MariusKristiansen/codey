@@ -915,6 +915,21 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         let record = TabRecord::new(app.current_cwd(), app.config.claude_args.clone());
         app.open_tab(record, true);
     });
+    add_action(&app, "new-tab-in", |app| {
+        let dialog = gtk::FileDialog::builder()
+            .title("New session in folder")
+            .accept_label("Start session")
+            .modal(true)
+            .initial_folder(&gio::File::for_path(app.current_cwd()))
+            .build();
+        let weak = Rc::downgrade(app);
+        dialog.select_folder(Some(&app.window), None::<&gio::Cancellable>, move |res| {
+            let (Some(app), Ok(dir)) = (weak.upgrade(), res) else { return };
+            if let Some(path) = dir.path() {
+                app.new_session(path.to_string_lossy().into_owned());
+            }
+        });
+    });
     add_action(&app, "close-tab", |app| {
         if let Some(page) = app.view.selected_page() {
             app.view.close_page(&page);
@@ -946,6 +961,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     add_action(&app, "zoom-reset", |app| app.zoom(1.0));
 
     gapp.set_accels_for_action("win.new-tab", &["<Ctrl><Shift>t"]);
+    gapp.set_accels_for_action("win.new-tab-in", &["<Ctrl><Shift>o"]);
     gapp.set_accels_for_action("win.close-tab", &["<Ctrl><Shift>w"]);
     gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
     gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);

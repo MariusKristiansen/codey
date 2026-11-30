@@ -300,20 +300,39 @@ impl App {
             }
             "debug-shot" => {
                 let path = req["path"].as_str().unwrap_or_default().to_string();
-                let w = self.window.clone();
-                let paintable = gtk::WidgetPaintable::new(Some(&w));
-                let snap = gtk::Snapshot::new();
-                paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
-                let result = match (snap.to_node(), w.native().map(|n| n.renderer())) {
-                    (Some(node), Some(Some(r))) => {
-                        let tex = r.render_texture(&node, None);
-                        tex.save_to_png(&path).map(|_| path.clone()).map_err(|e| e.to_string())
+                let mut targets: Vec<(gtk::Widget, String)> =
+                    vec![(self.window.clone().upcast(), path.clone())];
+                let stem = path.strip_suffix(".png").unwrap_or(&path).to_string();
+                let mut stack = vec![self.window.clone().upcast::<gtk::Widget>()];
+                while let Some(w) = stack.pop() {
+                    if w.is::<gtk::Popover>() && w.is_mapped() {
+                        targets.push((w.clone(), format!("{stem}-popover{}.png", targets.len())));
                     }
-                    _ => Err("nothing to render".into()),
-                };
-                Some(match result {
-                    Ok(p) => json!({ "ok": true, "result": p }),
-                    Err(e) => json!({ "ok": false, "error": e }),
+                    let mut c = w.first_child();
+                    while let Some(child) = c {
+                        c = child.next_sibling();
+                        stack.push(child);
+                    }
+                }
+                let mut saved = Vec::new();
+                let mut error = None;
+                for (w, out) in targets {
+                    let paintable = gtk::WidgetPaintable::new(Some(&w));
+                    let snap = gtk::Snapshot::new();
+                    paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
+                    match (snap.to_node(), w.native().map(|n| n.renderer())) {
+                        (Some(node), Some(Some(r))) => {
+                            match r.render_texture(&node, None).save_to_png(&out) {
+                                Ok(()) => saved.push(out),
+                                Err(e) => error = Some(e.to_string()),
+                            }
+                        }
+                        _ => error = Some(format!("nothing to render for {out}")),
+                    }
+                }
+                Some(match (saved.is_empty(), error) {
+                    (true, Some(e)) => json!({ "ok": false, "error": e }),
+                    _ => json!({ "ok": true, "result": saved.join("\n") }),
                 })
             }
             "debug-screen" => {

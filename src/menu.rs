@@ -209,7 +209,21 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
         .action_name("win.new-tab")
         .build();
     new_session.add_css_class("pill");
-    new_session.set_halign(gtk::Align::Center);
+    let new_in_folder = gtk::Button::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("folder-new-symbolic")
+                .label("New session in folder…")
+                .build(),
+        )
+        .action_name("win.new-tab-in")
+        .tooltip_text("Pick the folder to start Claude in (Ctrl+Shift+O)")
+        .build();
+    new_in_folder.add_css_class("pill");
+    let new_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    new_buttons.set_halign(gtk::Align::Center);
+    new_buttons.append(&new_session);
+    new_buttons.append(&new_in_folder);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
     content.set_margin_top(12);
@@ -220,8 +234,12 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
     content.append(&bar);
     content.append(&message);
     content.append(&scroller);
-    content.append(&new_session);
+    content.append(&new_buttons);
     let popover = gtk::Popover::builder().child(&content).build();
+    {
+        let popover = popover.clone();
+        new_in_folder.connect_clicked(move |_| popover.popdown());
+    }
 
     let button = adw::SplitButton::builder()
         .icon_name("tab-new-symbolic")

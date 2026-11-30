@@ -63,7 +63,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - **Toasts:** with the stage undocked, `show` defaults to a toast: a card in the top-right of the tab with the image, a playing video clip or a scaled-down page, a title and a caption. It fades after 7 s (paused on hover); at most three show at once; clicking one opens that entry in the stage. Every toast is also in the stage history. Toasts never take keyboard focus.
 - **Quiet:** the bell button in the header silences toasts and pop-ups from Claude for the tab (questions still pop up, since they need an answer).
 - Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
-- `CODEY_DEBUG=1` logs every message the stage page sends and every hook event. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`), `codey debug errors` lists script errors the page reported, `codey debug screen` prints the tab's terminal text, and `codey debug shot <png>` renders the whole window to a PNG (rendered by GTK with the real theme, which Broadway does not match).
+- `CODEY_DEBUG=1` logs every message the stage page sends and every hook event. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`), `codey debug errors` lists script errors the page reported, `codey debug screen` prints the tab's terminal text, and `codey debug shot <png>` renders the whole window to a PNG, plus `<name>-popoverN.png` for each open popover (rendered by GTK with the real theme, which Broadway does not match).
 - Cancelling the call on Claude's side removes the question. The MCP server handles calls concurrently, so a pending `ask` never blocks `show`.
 
 ## Keys
@@ -71,6 +71,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 | Key | Action |
 |---|---|
 | Ctrl+Shift+T | New session in the current tab's folder |
+| Ctrl+Shift+O | New session in a folder you pick (also in the sessions menu) |
 | Ctrl+Shift+W | Close tab |
 | Ctrl+Shift+R | Restart an ended session |
 | Ctrl+Shift+C / V | Copy / paste |
