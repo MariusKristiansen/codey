@@ -136,7 +136,7 @@ impl App {
                             "status": if !t.running.get() { "stopped" } else if t.was_busy.get() { "busy" } else { "idle" },
                             "hooks": t.hooks_seen.get(),
                             "attention": t.page.needs_attention(),
-                            "selected": self.view.selected_page().as_ref() == Some(&t.page),
+                            "selected": self.is_selected(t),
                             "notes_waiting": t.notes.borrow().len(),
                             "prompt_dirty": t.prompt_dirty.get(),
                         })
@@ -242,7 +242,7 @@ impl App {
                 if !self.docked(&tab) {
                     self.open_popup(&tab, true);
                 }
-                if self.view.selected_page().as_ref() != Some(&tab.page) {
+                if !self.is_selected(&tab) {
                     tab.page.set_needs_attention(true);
                 }
                 None
@@ -300,10 +300,13 @@ impl App {
             }
             "debug-shot" => {
                 let path = req["path"].as_str().unwrap_or_default().to_string();
+                let Some(win) = self.win_of(&tab.page).or_else(|| self.active_win()) else {
+                    return err("no window".into());
+                };
                 let mut targets: Vec<(gtk::Widget, String)> =
-                    vec![(self.window.clone().upcast(), path.clone())];
+                    vec![(win.window.clone().upcast(), path.clone())];
                 let stem = path.strip_suffix(".png").unwrap_or(&path).to_string();
-                let mut stack = vec![self.window.clone().upcast::<gtk::Widget>()];
+                let mut stack = vec![win.window.clone().upcast::<gtk::Widget>()];
                 while let Some(w) = stack.pop() {
                     if w.is::<gtk::Popover>() && w.is_mapped() {
                         targets.push((w.clone(), format!("{stem}-popover{}.png", targets.len())));
@@ -346,7 +349,7 @@ impl App {
             "close" => {
                 let fresh = req["fresh"].as_bool().unwrap_or(false);
                 let title = req["title"].as_str().map(str::to_lowercase);
-                let targets: Vec<adw::TabPage> = self
+                let targets: Vec<Rc<Tab>> = self
                     .tabs
                     .borrow()
                     .iter()
@@ -363,19 +366,20 @@ impl App {
                                 .as_deref()
                                 .is_some_and(|w| t.page.title().to_lowercase() == w)
                     })
-                    .map(|t| t.page.clone())
-                    .collect();
+                    .cloned()
+                    .collect::<Vec<_>>();
                 let n = targets.len();
-                for page in targets {
-                    self.view.close_page(&page);
+                for t in targets {
+                    self.close_tab(&t);
                 }
                 Some(json!({ "ok": true, "closed": n }))
             }
             "debug-action" => {
                 let name = req["name"].as_str().unwrap_or_default().to_string();
-                let ok = gio::prelude::ActionGroupExt::has_action(&self.window, &name);
-                if ok {
-                    gio::prelude::ActionGroupExt::activate_action(&self.window, &name, None);
+                let window = self.win_of(&tab.page).or_else(|| self.active_win()).map(|w| w.window.clone());
+                let ok = window.as_ref().is_some_and(|w| gio::prelude::ActionGroupExt::has_action(w, &name));
+                if let (true, Some(w)) = (ok, window) {
+                    gio::prelude::ActionGroupExt::activate_action(&w, &name, None);
                 }
                 Some(
                     json!({ "ok": ok, "result": if ok { "activated" } else { "no such action" }, "error": "no such action" }),
@@ -462,7 +466,9 @@ impl App {
         if let Some(tab) = self.tab_by_uid(&from) {
             tab.record.borrow_mut().pending_note = None;
         }
-        self.restart_banner.set_revealed(false);
+        for w in self.wins() {
+            w.restart_banner.set_revealed(false);
+        }
         true
     }
 
@@ -472,7 +478,7 @@ impl App {
         };
         let busy = self.busy_tabs(&from);
         if !busy.is_empty() {
-            self.restart_banner.set_title(&format!(
+            let title = format!(
                 "codey restarts on the new build as soon as {} {} idle: {}",
                 if busy.len() == 1 {
                     "this tab"
@@ -481,21 +487,22 @@ impl App {
                 },
                 if busy.len() == 1 { "is" } else { "are" },
                 busy.join(", ")
-            ));
-            self.restart_banner.set_revealed(true);
+            );
+            for w in self.wins() {
+                w.restart_banner.set_title(&title);
+                w.restart_banner.set_revealed(true);
+            }
             return;
         }
-        self.restart_banner
-            .set_title("Restarting codey on the new build…");
-        self.restart_banner.set_button_label(None);
-        self.restart_banner.set_revealed(true);
+        for w in self.wins() {
+            w.restart_banner.set_title("Restarting codey on the new build…");
+            w.restart_banner.set_button_label(None);
+            w.restart_banner.set_revealed(true);
+        }
         self.restart_from.borrow_mut().take();
         self.save_if_changed();
         crate::RESTART.store(true, std::sync::atomic::Ordering::SeqCst);
-        let window = self.window.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
-            window.close()
-        });
+        self.quit_all_later();
     }
 
     pub(crate) fn cancel_asks(&self, uid: &str) {

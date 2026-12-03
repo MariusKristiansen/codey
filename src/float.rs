@@ -318,11 +318,17 @@ impl App {
     }
 
     pub(crate) fn sync_quiet_button(&self) {
-        let quiet = self.current_tab().is_some_and(|t| t.record.borrow().quiet);
-        if self.quiet_button.is_active() != quiet {
-            self.syncing_button.set(true);
-            self.quiet_button.set_active(quiet);
-            self.syncing_button.set(false);
+        for w in self.wins() {
+            let quiet = w
+                .view
+                .selected_page()
+                .and_then(|p| self.tab_for_page(&p))
+                .is_some_and(|t| t.record.borrow().quiet);
+            if w.quiet_button.is_active() != quiet {
+                self.syncing_button.set(true);
+                w.quiet_button.set_active(quiet);
+                self.syncing_button.set(false);
+            }
         }
     }
 }

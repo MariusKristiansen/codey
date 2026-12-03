@@ -16,18 +16,21 @@ const CSS: &str = "
 .codey-slide { background-color: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.15); box-shadow: -8px 0 24px alpha(black, 0.35); }
 headerbar.codey-header { box-shadow: inset 0 -1px alpha(currentColor, 0.22); padding-bottom: 0; margin: 0; min-height: 40px; }
 .top-bar > windowhandle > box { padding: 0; margin: 0; }
-headerbar.codey-header > windowhandle > box { padding-bottom: 0; }
+headerbar.codey-header > windowhandle > box { padding: 0; }
 .codey-tabs { background: none; box-shadow: none; padding: 0; margin: 0; }
 .codey-tabs > revealer > box { padding: 0; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
-headerbar.codey-header > windowhandle { padding-bottom: 0; }
+headerbar.codey-header > windowhandle { padding-top: 0; padding-bottom: 0; }
 headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
 .codey-tabs tabbox { padding: 0; min-height: 0; }
 .codey-tabs tabbox > separator { opacity: 0; }
 .codey-tablist > button { background: none; box-shadow: none; }
 .codey-tablist > button:hover { background-color: alpha(currentColor, 0.07); }
 .codey-tablist > button:checked { background-color: alpha(currentColor, 0.12); }
-.codey-tabframe { margin-top: 4px; padding: 0; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 10px 10px 0 0; background-color: alpha(black, 0.08); }
-.codey-grip { border-radius: 5px; background-color: alpha(currentColor, 0.04); background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); background-size: 6px 6px; background-position: center; }
+.codey-tabframe { padding: 0; }
+headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: linear-gradient(alpha(black, 0.08), alpha(black, 0.08)); }
+.codey-side { background-color: @headerbar_bg_color; }
+.codey-side-end { border-left: 1px solid alpha(currentColor, 0.14); padding: 0 6px 0 0; }
+.codey-grip { background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); background-size: 6px 6px; background-position: center; }
 .codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
 .codey-tabs tab { min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
 .codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
@@ -282,7 +285,6 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
             let deep_search = deep.is_active() && !query.is_empty();
             let gen_now = generation.get() + 1;
             generation.set(gen_now);
-            let selected = app.view.selected_page();
             let open: Vec<(Option<String>, String, String, Status, bool)> = app
                 .tabs
                 .borrow()
@@ -297,7 +299,7 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
                             t.running.get() && t.was_busy.get(),
                             t.page.needs_attention(),
                         ),
-                        Some(&t.page) == selected.as_ref(),
+                        app.is_selected(t),
                     )
                 })
                 .collect();

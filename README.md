@@ -4,6 +4,7 @@ A terminal for Claude Code sessions: browser-style tabs that come back after a r
 
 - Every tab is a Claude Code session. On start, codey reopens the tabs it had, resuming each session with `claude --resume <id>` in its folder.
 - Closing the window keeps the tabs. `/exit` (a clean exit) or Ctrl+Shift+W closes a tab.
+- Drag a tab out of the tab bar to open it in its own window, and onto another window's tab bar to move it there (terminal and stage go along). A window whose last tab leaves closes. Closing the last window keeps every window's tabs for the next start; closing any other window closes its tabs. libadwaita only drags tabs out of a bar holding two or more, so a window's only tab uses codey's own drag (drop it on another window's tab bar).
 - If Claude ends any other way (crash, killed), the tab stays with a note; Ctrl+Shift+R restarts the session. Such tabs are still saved.
 - Tab titles are session names. A spinner shows while Claude works; a tab that finishes while you look elsewhere is marked for attention.
 - `/clear` and `/resume` are followed: the tab keeps whatever session it shows.

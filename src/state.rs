@@ -42,9 +42,19 @@ impl TabRecord {
     }
 }
 
+/// `tabs` lists every tab, window after window; `windows` says how many of
+/// them each window holds (empty: one window with all of them).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub tabs: Vec<TabRecord>,
+    pub selected: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<SavedWindow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub tabs: usize,
     pub selected: usize,
 }
 

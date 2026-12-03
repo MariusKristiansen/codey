@@ -29,6 +29,7 @@ const APP_ID: &str = "io.github.codey";
 fn app_id() -> String {
     std::env::var("CODEY_APP_ID").unwrap_or_else(|_| APP_ID.to_string())
 }
+const TAB_DRAG_PREFIX: &str = "codey-tab:";
 const PALETTE: [&str; 16] = [
     "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
     "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
@@ -56,6 +57,9 @@ struct Tab {
     /// (sessions-file id, hook id) known to be a continuation, not a mismatch.
     continued: RefCell<Option<(String, String)>>,
     started: Cell<std::time::Instant>,
+    /// Retries left for "claude: command not found" (status 127), which happens
+    /// while Claude Code updates itself and its binary is briefly missing.
+    missing_retries: Cell<u8>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     overlay: gtk::Overlay,
     strip: gtk::Box,
@@ -66,9 +70,20 @@ struct Tab {
     toast_queue: RefCell<Vec<String>>,
 }
 
-struct App {
+/// One codey window. Tabs move between windows by dragging them (AdwTabView
+/// transfers the page with its terminal and stage); the tabs themselves live in
+/// `App::tabs`.
+struct Win {
     window: adw::ApplicationWindow,
     view: adw::TabView,
+    quiet_button: gtk::ToggleButton,
+    restart_banner: adw::Banner,
+    doctor_banner: adw::Banner,
+}
+
+struct App {
+    gapp: adw::Application,
+    windows: RefCell<Vec<Rc<Win>>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     config: Config,
     quitting: Cell<bool>,
@@ -82,13 +97,10 @@ struct App {
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
     ask_seq: Cell<u64>,
     tab_seq: Cell<u64>,
-    quiet_button: gtk::ToggleButton,
     toast_uri: String,
     syncing_button: Cell<bool>,
     stage_total: Cell<u64>,
     restart_from: RefCell<Option<String>>,
-    restart_banner: adw::Banner,
-    doctor_banner: adw::Banner,
     findings: RefCell<Vec<doctor::Finding>>,
     runtime_findings: RefCell<Vec<doctor::Finding>>,
 }
@@ -121,8 +133,58 @@ impl App {
         self.tabs.borrow().iter().find(|t| &t.page == page).cloned()
     }
 
+    fn wins(&self) -> Vec<Rc<Win>> {
+        self.windows.borrow().clone()
+    }
+
+    /// The focused window, else the first one.
+    fn active_win(&self) -> Option<Rc<Win>> {
+        let wins = self.wins();
+        let active = self.gapp.active_window();
+        wins.iter()
+            .find(|w| active.as_ref() == Some(w.window.upcast_ref()))
+            .cloned()
+            .or_else(|| wins.first().cloned())
+    }
+
+    fn win_of(&self, page: &adw::TabPage) -> Option<Rc<Win>> {
+        self.wins()
+            .into_iter()
+            .find(|w| (0..w.view.n_pages()).any(|i| &w.view.nth_page(i) == page))
+    }
+
+    fn win_of_view(&self, view: &adw::TabView) -> Option<Rc<Win>> {
+        self.wins().into_iter().find(|w| &w.view == view)
+    }
+
+    fn is_selected(&self, tab: &Tab) -> bool {
+        self.win_of(&tab.page)
+            .is_some_and(|w| w.view.selected_page().as_ref() == Some(&tab.page))
+    }
+
+    /// Switch to a tab and bring its window forward.
+    fn select(&self, tab: &Tab) {
+        if let Some(w) = self.win_of(&tab.page) {
+            w.view.set_selected_page(&tab.page);
+            w.window.present();
+        }
+    }
+
+    fn present(&self) {
+        if let Some(w) = self.active_win() {
+            w.window.present();
+        }
+    }
+
+    fn close_tab(&self, tab: &Tab) {
+        if let Some(w) = self.win_of(&tab.page) {
+            w.view.close_page(&tab.page);
+        }
+    }
+
     fn current_tab(&self) -> Option<Rc<Tab>> {
-        self.view
+        self.active_win()?
+            .view
             .selected_page()
             .and_then(|p| self.tab_for_page(&p))
     }
@@ -238,6 +300,11 @@ impl App {
     }
 
     fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
+        let win = self.active_win().expect("codey has a window");
+        self.open_tab_in(&win, record, select)
+    }
+
+    fn open_tab_in(self: &Rc<Self>, win: &Rc<Win>, record: TabRecord, select: bool) -> Rc<Tab> {
         let term = vte::Terminal::new();
         term.set_font(Some(&gtk::pango::FontDescription::from_string(
             &self.config.font,
@@ -285,7 +352,7 @@ impl App {
         row.append(&paned);
         row.append(&strip);
         let overlay = gtk::Overlay::builder().child(&row).build();
-        let page = self.view.append(&overlay);
+        let page = win.view.append(&overlay);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
 
@@ -319,6 +386,7 @@ impl App {
             hooks_seen: Cell::new(false),
             continued: RefCell::new(None),
             started: Cell::new(std::time::Instant::now()),
+            missing_retries: Cell::new(3),
             monitors: RefCell::new(Vec::new()),
         });
         self.tabs.borrow_mut().push(tab.clone());
@@ -373,8 +441,24 @@ impl App {
             if app.ending() {
                 return;
             }
+            let not_found = status == 127 << 8 || status == 127;
+            if not_found
+                && tab.started.get().elapsed() < Duration::from_secs(10)
+                && tab.missing_retries.get() > 0
+            {
+                tab.missing_retries.set(tab.missing_retries.get() - 1);
+                term.feed(b"\r\n\x1b[2m[claude was not found, probably mid-update; retrying in 3 s]\x1b[0m\r\n");
+                let weak_app = Rc::downgrade(&app);
+                let weak_tab = Rc::downgrade(&tab);
+                glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                    if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                        app.restart(&tab);
+                    }
+                });
+                return;
+            }
             if status == 0 {
-                app.view.close_page(&tab.page);
+                app.close_tab(&tab);
             } else {
                 term.feed(format!("\r\n\x1b[2m[claude ended (status {status}). Ctrl+Shift+R restarts it, Ctrl+Shift+W closes the tab]\x1b[0m\r\n").as_bytes());
                 tab.page.set_indicator_icon(Some(&gio::ThemedIcon::new("dialog-warning-symbolic")));
@@ -412,7 +496,7 @@ impl App {
         term.add_controller(keys);
 
         if select {
-            self.view.set_selected_page(&page);
+            win.view.set_selected_page(&page);
             term.grab_focus();
         }
         tab
@@ -421,17 +505,30 @@ impl App {
     fn snapshot(&self) -> Saved {
         let mut tabs = Vec::new();
         let mut selected = 0;
-        let current = self.view.selected_page();
-        for i in 0..self.view.n_pages() {
-            let page = self.view.nth_page(i);
-            if Some(&page) == current.as_ref() {
-                selected = tabs.len();
+        let mut windows = Vec::new();
+        let active = self.active_win();
+        for w in self.wins() {
+            let start = tabs.len();
+            let mut sel = 0;
+            let current = w.view.selected_page();
+            for i in 0..w.view.n_pages() {
+                let page = w.view.nth_page(i);
+                if Some(&page) == current.as_ref() {
+                    sel = tabs.len() - start;
+                }
+                if let Some(t) = self.tab_for_page(&page) {
+                    tabs.push(t.record.borrow().clone());
+                }
             }
-            if let Some(t) = self.tab_for_page(&page) {
-                tabs.push(t.record.borrow().clone());
+            if active.as_ref().is_some_and(|a| Rc::ptr_eq(a, &w)) {
+                selected = start + sel;
             }
+            windows.push(state::SavedWindow { tabs: tabs.len() - start, selected: sel });
         }
-        Saved { tabs, selected }
+        if windows.len() < 2 {
+            windows.clear();
+        }
+        Saved { tabs, selected, windows }
     }
 
     fn save_if_changed(&self) {
@@ -455,7 +552,6 @@ impl App {
             .collect();
         reap_strays(&keep);
         let sessions = claude::live_sessions();
-        let selected = self.view.selected_page();
         for tab in self.tabs.borrow().iter() {
             let pid = tab.pid.get();
             if pid == 0 {
@@ -523,7 +619,7 @@ impl App {
                     .set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
                 let busy = s.busy();
                 tab.page.set_loading(busy);
-                if tab.was_busy.get() && !busy && Some(&tab.page) != selected.as_ref() {
+                if tab.was_busy.get() && !busy && !self.is_selected(tab) {
                     tab.page.set_needs_attention(true);
                 }
                 tab.was_busy.set(busy);
@@ -564,7 +660,7 @@ impl App {
                 r.cwd = cwd;
             }
         }
-        let selected = self.view.selected_page().as_ref() == Some(&tab.page);
+        let selected = self.is_selected(tab);
         let busy = match event {
             "UserPromptSubmit" => true,
             "Notification" => {
@@ -610,15 +706,14 @@ impl App {
 
     fn update_doctor_banner(&self) {
         let problems = self.all_findings().iter().filter(|f| !f.ok).count();
-        if problems == 0 {
-            self.doctor_banner.set_revealed(false);
-            return;
-        }
-        self.doctor_banner.set_title(&format!(
+        let title = format!(
             "codey's checks of Claude Code's internals found {problems} problem{}. Some features may not work.",
             if problems == 1 { "" } else { "s" }
-        ));
-        self.doctor_banner.set_revealed(true);
+        );
+        for w in self.wins() {
+            w.doctor_banner.set_title(&title);
+            w.doctor_banner.set_revealed(problems > 0);
+        }
     }
 
     fn show_doctor_details(&self) {
@@ -630,11 +725,12 @@ impl App {
         dialog.add_response("close", "Close");
         dialog.set_default_response(Some("close"));
         dialog.set_close_response("close");
-        let window = self.window.clone();
+        let Some(win) = self.active_win() else { return };
+        let window = win.window.clone();
         dialog.connect_response(Some("copy"), move |d, _| {
             window.clipboard().set_text(&d.body());
         });
-        dialog.present(Some(&self.window));
+        dialog.present(Some(&win.window));
     }
 
     fn run_static_checks(self: &Rc<Self>) {
@@ -661,7 +757,10 @@ impl App {
             .find(|t| t.record.borrow().session_id.as_deref() == Some(session_id))
             .cloned();
         match existing {
-            Some(t) => self.view.set_selected_page(&t.page),
+            Some(t) => {
+                self.select(&t);
+                return Ok(());
+            }
             None => {
                 if let Some(pids) = claude::running_elsewhere(&claude::live_sessions(), session_id)
                 {
@@ -689,13 +788,55 @@ impl App {
                 self.open_tab(record, true);
             }
         }
-        self.window.present();
+        self.present();
         Ok(())
     }
 
     fn new_session(self: &Rc<Self>, cwd: String) {
         self.open_tab(TabRecord::new(cwd, self.config.claude_args.clone()), true);
-        self.window.present();
+        self.present();
+    }
+
+    /// A tab's page was closed: stop its claude and drop it.
+    fn forget_tab(&self, page: &adw::TabPage) {
+        let closed: Vec<Rc<Tab>> = self.tabs.borrow().iter().filter(|t| &t.page == page).cloned().collect();
+        for tab in &closed {
+            let pid = tab.pid.get();
+            if pid > 0 {
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+                glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                    if std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                        .ok()
+                        .and_then(|s| s.rfind(')').and_then(|i| s[i + 2..].chars().next()))
+                        .is_some_and(|state| state != 'Z')
+                    {
+                        unsafe { libc::kill(pid, libc::SIGKILL) };
+                    }
+                });
+            }
+            self.cancel_asks(&tab.uid);
+            if !self.quitting.get()
+                && let Some(key) = tab.record.borrow().media.clone()
+            {
+                stage::mark_orphaned(&key);
+            }
+        }
+        self.tabs.borrow_mut().retain(|t| &t.page != page);
+        if !self.quitting.get() {
+            self.save_if_changed();
+        }
+    }
+
+    /// Close every window shortly (so a banner can show) and end the app;
+    /// tabs stay saved for the next start.
+    fn quit_all_later(&self) {
+        self.quitting.set(true);
+        let windows: Vec<adw::ApplicationWindow> = self.wins().iter().map(|w| w.window.clone()).collect();
+        glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            for w in windows {
+                w.close();
+            }
+        });
     }
 
     fn zoom(&self, scale: f64) {
@@ -734,7 +875,7 @@ fn watch_for_shutdown(app: &Rc<App>) {
     );
 }
 
-fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
+fn add_action(app: &Rc<App>, window: &adw::ApplicationWindow, name: &str, f: impl Fn(&Rc<App>) + 'static) {
     let action = gio::SimpleAction::new(name, None);
     let weak = Rc::downgrade(app);
     action.connect_activate(move |_, _| {
@@ -742,13 +883,112 @@ fn add_action(app: &Rc<App>, name: &str, f: impl Fn(&Rc<App>) + 'static) {
             f(&app);
         }
     });
-    app.window.add_action(&action);
+    window.add_action(&action);
 }
 
 fn build(gapp: &adw::Application) -> Rc<App> {
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
     gtk::Window::set_default_icon_name(APP_ID);
 
+    pane::open_sandbox();
+    let app = Rc::new(App {
+        gapp: gapp.clone(),
+        windows: RefCell::new(Vec::new()),
+        tabs: RefCell::new(Vec::new()),
+        config: state::load_config(),
+        quitting: Cell::new(false),
+        shutting_down: Cell::new(false),
+        restoring: Cell::new(true),
+        last_saved: RefCell::new(Saved::default()),
+        font_scale: Cell::new(1.0),
+        stage_uri: pane::install_stage_page(),
+        socket: RefCell::new(None),
+        web_session: RefCell::new(None),
+        pending_asks: RefCell::new(HashMap::new()),
+        ask_seq: Cell::new(0),
+        tab_seq: Cell::new(0),
+        toast_uri: float::install_toast_page(),
+        syncing_button: Cell::new(false),
+        stage_total: Cell::new(0),
+        restart_from: RefCell::new(None),
+        findings: RefCell::new(Vec::new()),
+        runtime_findings: RefCell::new(Vec::new()),
+    });
+    if let Some(display) = gdk::Display::default() {
+        menu::install_css(&display);
+        install_icons(&display);
+    }
+    gapp.set_accels_for_action("win.tab-list", &["<Ctrl><Shift>a"]);
+    gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
+    gapp.set_accels_for_action("win.new-tab", &["<Ctrl><Shift>t"]);
+    gapp.set_accels_for_action("win.new-tab-in", &["<Ctrl><Shift>o"]);
+    gapp.set_accels_for_action("win.close-tab", &["<Ctrl><Shift>w"]);
+    gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
+    gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
+    gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
+    gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
+    gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
+    gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
+    gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
+    app.start_socket();
+    watch_for_shutdown(&app);
+
+    let saved = state::load();
+    *app.last_saved.borrow_mut() = saved.clone();
+    let layout = if saved.windows.iter().map(|w| w.tabs).sum::<usize>() == saved.tabs.len()
+        && !saved.windows.is_empty()
+    {
+        saved.windows.clone()
+    } else {
+        vec![state::SavedWindow { tabs: saved.tabs.len(), selected: saved.selected }]
+    };
+    let mut records = saved.tabs.iter().cloned();
+    for slot in &layout {
+        let win = make_window(&app, None);
+        let tabs: Vec<Rc<Tab>> = records
+            .by_ref()
+            .take(slot.tabs)
+            .map(|r| app.open_tab_in(&win, r, false))
+            .collect();
+        if let Some(t) = tabs.get(slot.selected).or(tabs.first()) {
+            win.view.set_selected_page(&t.page);
+            t.term.grab_focus();
+        }
+    }
+    if saved.tabs.is_empty() {
+        let win = app.wins()[0].clone();
+        app.open_tab_in(
+            &win,
+            TabRecord::new(state::home_dir(), app.config.claude_args.clone()),
+            true,
+        );
+    }
+
+    app.restoring.set(false);
+    app.stage_gc();
+    app.run_static_checks();
+    glib::spawn_future_local(async {
+        let _ = gio::spawn_blocking(search::update_index).await;
+    });
+
+    let weak = Rc::downgrade(&app);
+    glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
+        Some(app) if !app.quitting.get() => {
+            app.poll();
+            glib::ControlFlow::Continue
+        }
+        _ => glib::ControlFlow::Break,
+    });
+
+    for w in app.wins() {
+        w.window.present();
+    }
+    app
+}
+
+/// A codey window: header with the tab strip, banners, and the tab view.
+/// `size` is the new window's size (a dragged-out tab takes its old window's).
+fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     let view = adw::TabView::new();
     let tab_bar = adw::TabBar::builder()
         .view(&view)
@@ -768,11 +1008,15 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     tab_bar.set_valign(gtk::Align::Fill);
     let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tab_row.set_hexpand(true);
+    tab_row.set_valign(gtk::Align::Fill);
+    let side_end = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    side_end.add_css_class("codey-side");
+    side_end.add_css_class("codey-side-end");
     let grip = gtk::Box::builder()
         .width_request(18)
         .height_request(22)
         .valign(gtk::Align::Center)
-        .margin_start(2)
+        .margin_start(8)
         .margin_end(6)
         .tooltip_text("Drag here to move the window")
         .build();
@@ -815,12 +1059,13 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     tab_list.set_margin_start(6);
     tab_list.set_has_frame(false);
     tab_list.add_css_class("codey-tablist");
-    tab_row.append(&tab_list);
+    side_end.append(&tab_list);
     quiet_button.set_valign(gtk::Align::Center);
-    tab_row.append(&quiet_button);
+    side_end.append(&quiet_button);
     let controls = gtk::WindowControls::new(gtk::PackType::End);
     controls.set_margin_start(6);
-    tab_row.append(&controls);
+    side_end.append(&controls);
+    tab_row.append(&side_end);
     header.set_title_widget(Some(&tab_row));
 
     let restart_banner = adw::Banner::builder()
@@ -837,57 +1082,38 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     toolbar.add_top_bar(&doctor_banner);
     toolbar.set_content(Some(&view));
 
+    let (width, height) = size.unwrap_or((1200, 800));
     let window = adw::ApplicationWindow::builder()
-        .application(gapp)
+        .application(&app.gapp)
         .title("codey")
-        .default_width(1200)
-        .default_height(800)
+        .default_width(width)
+        .default_height(height)
         .content(&toolbar)
         .build();
 
-    pane::open_sandbox();
-    let app = Rc::new(App {
+    let win = Rc::new(Win {
         window: window.clone(),
         view: view.clone(),
-        tabs: RefCell::new(Vec::new()),
-        config: state::load_config(),
-        quitting: Cell::new(false),
-        shutting_down: Cell::new(false),
-        restoring: Cell::new(true),
-        last_saved: RefCell::new(Saved::default()),
-        font_scale: Cell::new(1.0),
-        stage_uri: pane::install_stage_page(),
-        socket: RefCell::new(None),
-        web_session: RefCell::new(None),
-        pending_asks: RefCell::new(HashMap::new()),
-        ask_seq: Cell::new(0),
-        tab_seq: Cell::new(0),
         quiet_button: quiet_button.clone(),
-        toast_uri: float::install_toast_page(),
-        syncing_button: Cell::new(false),
-        stage_total: Cell::new(0),
-        restart_from: RefCell::new(None),
         restart_banner: restart_banner.clone(),
         doctor_banner: doctor_banner.clone(),
-        findings: RefCell::new(Vec::new()),
-        runtime_findings: RefCell::new(Vec::new()),
     });
-    let weak = Rc::downgrade(&app);
+    app.windows.borrow_mut().push(win.clone());
+
+    let weak = Rc::downgrade(app);
     doctor_banner.connect_button_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
             app.show_doctor_details();
         }
     });
-    let weak = Rc::downgrade(&app);
+    let weak = Rc::downgrade(app);
     restart_banner.connect_button_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
             app.cancel_restart();
         }
     });
-    let sessions_button = menu::build(&app);
+    let sessions_button = menu::build(app);
     tab_actions.prepend(&sessions_button);
-    menu::install_css(&gtk::prelude::WidgetExt::display(&window));
-    install_icons(&gtk::prelude::WidgetExt::display(&window));
     let sessions_action = gio::SimpleAction::new("sessions-menu", None);
     let sb = sessions_button.clone();
     sessions_action.connect_activate(move |_, _| sb.popup());
@@ -896,26 +1122,25 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     let tl = tab_list.clone();
     tabs_action.connect_activate(move |_, _| tl.popup());
     window.add_action(&tabs_action);
-    gapp.set_accels_for_action("win.tab-list", &["<Ctrl><Shift>a"]);
-    gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
-    let weak = Rc::downgrade(&app);
+    let weak = Rc::downgrade(app);
+    let weak_view = view.downgrade();
     quiet_button.connect_toggled(move |b| {
         b.set_tooltip_text(Some(float::quiet_hint(b.is_active())));
-        if let Some(app) = weak.upgrade()
+        if let (Some(app), Some(view)) = (weak.upgrade(), weak_view.upgrade())
             && !app.syncing_button.get()
-            && let Some(t) = app.current_tab()
+            && let Some(t) = view.selected_page().and_then(|p| app.tab_for_page(&p))
         {
             t.record.borrow_mut().quiet = b.is_active();
             app.save_if_changed();
         }
     });
-    app.start_socket();
 
-    add_action(&app, "new-tab", |app| {
+    add_action(app, &window, "new-tab", |app| {
         let record = TabRecord::new(app.current_cwd(), app.config.claude_args.clone());
         app.open_tab(record, true);
     });
-    add_action(&app, "new-tab-in", |app| {
+    add_action(app, &window, "new-tab-in", |app| {
+        let Some(win) = app.active_win() else { return };
         let dialog = gtk::FileDialog::builder()
             .title("New session in folder")
             .accept_label("Start session")
@@ -923,112 +1148,154 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             .initial_folder(&gio::File::for_path(app.current_cwd()))
             .build();
         let weak = Rc::downgrade(app);
-        dialog.select_folder(Some(&app.window), None::<&gio::Cancellable>, move |res| {
+        dialog.select_folder(Some(&win.window), None::<&gio::Cancellable>, move |res| {
             let (Some(app), Ok(dir)) = (weak.upgrade(), res) else { return };
             if let Some(path) = dir.path() {
                 app.new_session(path.to_string_lossy().into_owned());
             }
         });
     });
-    add_action(&app, "close-tab", |app| {
-        if let Some(page) = app.view.selected_page() {
-            app.view.close_page(&page);
+    add_action(app, &window, "close-tab", |app| {
+        if let Some(t) = app.current_tab() {
+            app.close_tab(&t);
         }
     });
-    add_action(&app, "restart-tab", |app| {
+    add_action(app, &window, "restart-tab", |app| {
         if let Some(t) = app.current_tab() {
             app.restart(&t);
         }
     });
-    add_action(&app, "copy", |app| {
+    add_action(app, &window, "copy", |app| {
         if let Some(t) = app.current_tab() {
             t.term.copy_clipboard_format(vte::Format::Text);
         }
     });
-    add_action(&app, "paste", |app| {
+    add_action(app, &window, "paste", |app| {
         if let Some(t) = app.current_tab() {
             t.prompt_dirty.set(true);
             t.term.paste_clipboard();
         }
     });
-    add_action(&app, "toggle-stage", |app| {
+    add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_stage(&t);
         }
     });
-    add_action(&app, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));
-    add_action(&app, "zoom-out", |app| app.zoom(app.font_scale.get() - 0.1));
-    add_action(&app, "zoom-reset", |app| app.zoom(1.0));
+    add_action(app, &window, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));
+    add_action(app, &window, "zoom-out", |app| app.zoom(app.font_scale.get() - 0.1));
+    add_action(app, &window, "zoom-reset", |app| app.zoom(1.0));
 
-    gapp.set_accels_for_action("win.new-tab", &["<Ctrl><Shift>t"]);
-    gapp.set_accels_for_action("win.new-tab-in", &["<Ctrl><Shift>o"]);
-    gapp.set_accels_for_action("win.close-tab", &["<Ctrl><Shift>w"]);
-    gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
-    gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
-    gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
-    gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
-    gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
-    gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
-    gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
-
-    let weak = Rc::downgrade(&app);
+    let weak = Rc::downgrade(app);
     view.connect_close_page(move |view, page| {
         view.close_page_finish(page, true);
         if let Some(app) = weak.upgrade() {
-            let closed: Vec<String> = app
-                .tabs
-                .borrow()
-                .iter()
-                .filter(|t| &t.page == page)
-                .map(|t| t.uid.clone())
-                .collect();
-            let pids: Vec<i32> = app
-                .tabs
-                .borrow()
-                .iter()
-                .filter(|t| &t.page == page)
-                .map(|t| t.pid.get())
-                .filter(|p| *p > 0)
-                .collect();
-            for pid in pids {
-                unsafe { libc::kill(pid, libc::SIGTERM) };
-                glib::timeout_add_local_once(Duration::from_secs(3), move || {
-                    if std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                        .ok()
-                        .and_then(|s| s.rfind(')').and_then(|i| s[i + 2..].chars().next()))
-                        .is_some_and(|state| state != 'Z')
-                    {
-                        unsafe { libc::kill(pid, libc::SIGKILL) };
-                    }
-                });
-            }
-            for uid in closed {
-                app.cancel_asks(&uid);
-            }
-            if !app.quitting.get() {
-                let media: Vec<String> = app
-                    .tabs
-                    .borrow()
-                    .iter()
-                    .filter(|t| &t.page == page)
-                    .filter_map(|t| t.record.borrow().media.clone())
-                    .collect();
-                for key in media {
-                    stage::mark_orphaned(&key);
-                }
-            }
-            app.tabs.borrow_mut().retain(|t| &t.page != page);
-            if !app.quitting.get() {
-                app.save_if_changed();
-                if view.n_pages() == 0 {
-                    app.window.close();
-                }
-            }
+            app.forget_tab(page);
         }
         glib::Propagation::Stop
     });
 
-    let weak = Rc::downgrade(&app);
+    // Dropping a tab outside every tab strip opens it in a new window.
+    let weak = Rc::downgrade(app);
+    let weak_window = window.downgrade();
+    view.connect_create_window(move |_| {
+        let app = weak.upgrade()?;
+        let size = weak_window.upgrade().map(|w| (w.width(), w.height()));
+        let win = make_window(&app, size);
+        win.window.present();
+        Some(win.view.clone())
+    });
+
+    // libadwaita only drags tabs out of a strip holding two or more, so a
+    // window's only tab gets its own drag: drop it on another window's tab
+    // area to move it there.
+    let drag = gtk::DragSource::new();
+    drag.set_actions(gdk::DragAction::MOVE);
+    let only_one = |n: u32| if n == 1 { gtk::PropagationPhase::Capture } else { gtk::PropagationPhase::None };
+    drag.set_propagation_phase(only_one(view.n_pages() as u32));
+    {
+        let drag = drag.clone();
+        view.connect_n_pages_notify(move |view| drag.set_propagation_phase(only_one(view.n_pages() as u32)));
+    }
+    let weak = Rc::downgrade(app);
+    let weak_view = view.downgrade();
+    drag.connect_prepare(move |source, x, y| {
+        let (app, view) = (weak.upgrade()?, weak_view.upgrade()?);
+        if view.n_pages() != 1 || !source.widget().is_some_and(|bar| on_tab(&bar, x, y)) {
+            return None;
+        }
+        let tab = app.tab_for_page(&view.nth_page(0))?;
+        if let Some(w) = source.widget().and_then(|bar| fitbox::first_by_css_name(&bar, "tab")) {
+            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 0, 0);
+        }
+        Some(gdk::ContentProvider::for_value(&format!("{TAB_DRAG_PREFIX}{}", tab.uid).to_value()))
+    });
+    // Claim the press at once (except on the close button), so libadwaita's
+    // reorder gesture can't take it before the drag passes its threshold.
+    let claim = gtk::GestureDrag::new();
+    claim.set_propagation_phase(drag.propagation_phase());
+    claim.group_with(&drag);
+    {
+        let claim = claim.clone();
+        view.connect_n_pages_notify(move |view| claim.set_propagation_phase(only_one(view.n_pages() as u32)));
+    }
+    claim.connect_drag_begin(|g, x, y| {
+        if g.widget().is_some_and(|bar| on_tab(&bar, x, y)) {
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    tab_bar.add_controller(drag);
+    tab_bar.add_controller(claim);
+
+    let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
+    let weak = Rc::downgrade(app);
+    let weak_view = view.downgrade();
+    drop.connect_drop(move |_, value, _, _| {
+        let (Some(app), Some(view)) = (weak.upgrade(), weak_view.upgrade()) else { return false };
+        let Some(uid) = value.get::<String>().ok().and_then(|v| v.strip_prefix(TAB_DRAG_PREFIX).map(str::to_string)) else {
+            return false;
+        };
+        let Some(tab) = app.tab_by_uid(&uid) else { return false };
+        let Some(from) = app.win_of(&tab.page) else { return false };
+        if from.view == view {
+            return false;
+        }
+        from.view.transfer_page(&tab.page, &view, view.n_pages());
+        app.select(&tab);
+        true
+    });
+    tab_frame.add_controller(drop);
+
+    // A window whose last tab was closed or dragged away goes too; the last
+    // window closing ends codey.
+    let weak = Rc::downgrade(app);
+    view.connect_page_detached(move |view, _, _| {
+        let Some(app) = weak.upgrade() else { return };
+        if view.n_pages() > 0 || app.quitting.get() {
+            return;
+        }
+        let Some(win) = app.win_of_view(view) else { return };
+        if app.wins().len() > 1 {
+            app.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
+            let window = win.window.clone();
+            glib::idle_add_local_once(move || window.close());
+            app.save_if_changed();
+        } else {
+            win.window.close();
+        }
+    });
+
+    let weak = Rc::downgrade(app);
+    view.connect_page_attached(move |_, page, _| {
+        if let Some(app) = weak.upgrade() {
+            if let Some(t) = app.tab_for_page(page) {
+                t.term.grab_focus();
+            }
+            app.sync_quiet_button();
+            app.save_if_changed();
+        }
+    });
+
+    let weak = Rc::downgrade(app);
     view.connect_selected_page_notify(move |view| {
         if let (Some(app), Some(page)) = (weak.upgrade(), view.selected_page()) {
             page.set_needs_attention(false);
@@ -1040,54 +1307,51 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         }
     });
 
-    let weak = Rc::downgrade(&app);
-    window.connect_close_request(move |_| {
-        if let Some(app) = weak.upgrade() {
+    // Closing the last window quits (tabs stay saved for the next start);
+    // closing another window closes its tabs.
+    let weak = Rc::downgrade(app);
+    window.connect_close_request(move |window| {
+        let Some(app) = weak.upgrade() else { return glib::Propagation::Proceed };
+        if app.quitting.get() {
+            return glib::Propagation::Proceed;
+        }
+        let Some(win) = app.wins().into_iter().find(|w| &w.window == window) else {
+            return glib::Propagation::Proceed;
+        };
+        if app.wins().len() == 1 {
             app.poll();
             app.quitting.set(true);
+            return glib::Propagation::Proceed;
         }
+        app.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
+        let pages: Vec<adw::TabPage> = (0..win.view.n_pages()).map(|i| win.view.nth_page(i)).collect();
+        for page in pages {
+            win.view.close_page(&page);
+        }
+        app.save_if_changed();
         glib::Propagation::Proceed
     });
 
-    watch_for_shutdown(&app);
+    app.update_doctor_banner();
+    win
+}
 
-    let saved = state::load();
-    *app.last_saved.borrow_mut() = saved.clone();
-    if saved.tabs.is_empty() {
-        app.open_tab(
-            TabRecord::new(state::home_dir(), app.config.claude_args.clone()),
-            true,
-        );
-    } else {
-        let tabs: Vec<Rc<Tab>> = saved
-            .tabs
-            .iter()
-            .map(|r| app.open_tab(r.clone(), false))
-            .collect();
-        if let Some(t) = tabs.get(saved.selected).or(tabs.first()) {
-            view.set_selected_page(&t.page);
-            t.term.grab_focus();
+/// Whether a point in the tab bar is on a tab, but not on its close button.
+fn on_tab(bar: &gtk::Widget, x: f64, y: f64) -> bool {
+    let mut w = bar.pick(x, y, gtk::PickFlags::DEFAULT);
+    let mut tab = false;
+    while let Some(widget) = w {
+        if &widget == bar {
+            break;
         }
+        match widget.css_name().as_str() {
+            "button" => return false,
+            "tab" => tab = true,
+            _ => {}
+        }
+        w = widget.parent();
     }
-
-    app.restoring.set(false);
-    app.stage_gc();
-    app.run_static_checks();
-    glib::spawn_future_local(async {
-        let _ = gio::spawn_blocking(search::update_index).await;
-    });
-
-    let weak = Rc::downgrade(&app);
-    glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
-        Some(app) if !app.quitting.get() => {
-            app.poll();
-            glib::ControlFlow::Continue
-        }
-        _ => glib::ControlFlow::Break,
-    });
-
-    window.present();
-    app
+    tab
 }
 
 fn install_icons(display: &gdk::Display) {
@@ -1268,13 +1532,13 @@ fn handle_args(app: &Rc<App>, args: &[String], cwd: Option<String>) -> Result<()
     match args.first().map(String::as_str) {
         Some("--session") => match args.get(1) {
             Some(id) => return app.open_session(id),
-            None => app.window.present(),
+            None => app.present(),
         },
         Some("--new") => {
             let dir = args.get(1).cloned().or(cwd).unwrap_or_else(state::home_dir);
             app.new_session(dir);
         }
-        _ => app.window.present(),
+        _ => app.present(),
     }
     Ok(())
 }
