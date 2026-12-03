@@ -1,6 +1,7 @@
 mod claude;
 mod doctor;
 mod fitbox;
+mod gapview;
 mod fixedbox;
 mod float;
 mod ipc;
@@ -330,9 +331,10 @@ impl App {
             .child(&term)
             .build();
 
+        let gaps = gapview::GapView::new(&scrolled, &term);
         let paned = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
-            .start_child(&scrolled)
+            .start_child(&gaps)
             .resize_start_child(true)
             .shrink_start_child(false)
             .shrink_end_child(false)

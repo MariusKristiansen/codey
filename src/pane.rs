@@ -338,6 +338,11 @@ impl App {
                     _ => json!({ "ok": true, "result": saved.join("\n") }),
                 })
             }
+            "debug-feed" => {
+                let text = req["text"].as_str().unwrap_or_default().replace("\\n", "\r\n");
+                tab.term.feed(text.as_bytes());
+                Some(json!({ "ok": true, "result": "fed" }))
+            }
             "debug-screen" => {
                 let text = tab
                     .term
