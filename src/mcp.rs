@@ -26,6 +26,7 @@ fn instructions() -> String {
         - Notes from {name} about stage entries arrive in your prompt as `[codey] {name} on #N \"title\" (region …): text`, with the file path. Treat them as {name}'s feedback on that entry; the region is in the image's pixels.\n\
         - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
         - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
+        - To put an image inline in your reply, write `⟦codey:show /absolute/path.png⟧` on a line of its own in your message text (not in a tool call). codey draws the image right under that line in the terminal, so {name} sees it where you talk about it. Use an absolute path to a PNG, JPEG, GIF or WebP file. It is in addition to the stage: still `show` results you want kept in the stage's history.\n\
         - From Bash, `codey show <file> [--title T]` does the same as the `show` tool."
     )
 }
