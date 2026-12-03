@@ -2,6 +2,7 @@ mod claude;
 mod doctor;
 mod fitbox;
 mod gapview;
+mod gst;
 mod fixedbox;
 mod float;
 mod ipc;
@@ -913,6 +914,7 @@ fn add_action(app: &Rc<App>, window: &adw::ApplicationWindow, name: &str, f: imp
 }
 
 fn build(gapp: &adw::Application) -> Rc<App> {
+    gst::avoid_nvidia_decoders();
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
     gtk::Window::set_default_icon_name(APP_ID);
 
