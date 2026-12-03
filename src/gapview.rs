@@ -62,6 +62,34 @@ fn find_markers(rows: &[String]) -> Vec<Marker> {
     out
 }
 
+/// The text of each visible row, top first. VTE's visible text has one line
+/// per row unless rows are soft-wrapped (then they are joined); on the
+/// alternate screen (Claude Code's full-screen mode) absolute row numbers are
+/// offset by an amount VTE doesn't expose, so the visible text is used when
+/// its lines match the rows, and absolute rows from the scroll position
+/// otherwise.
+fn visible_rows(term: &vte::Terminal) -> Vec<String> {
+    let rows = term.row_count();
+    let visible = term.text_format(vte::Format::Text).map(|s| s.to_string()).unwrap_or_default();
+    let mut lines: Vec<String> = visible.split('\n').map(str::to_string).collect();
+    if lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.len() as i64 == rows {
+        return lines;
+    }
+    let top = term.vadjustment().map_or(0.0, |a| a.value()) as i64;
+    let cols = term.column_count();
+    (0..rows)
+        .map(|i| {
+            term.text_range_format(vte::Format::Text, top + i, 0, top + i, cols - 1)
+                .0
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
 mod imp {
     use super::*;
 
@@ -217,18 +245,7 @@ impl GapView {
     /// Read the visible rows and find the markers in them.
     fn rescan(&self) {
         let Some(term) = self.imp().term.borrow().clone() else { return };
-        let top = term.vadjustment().map_or(0.0, |a| a.value()) as i64;
-        let rows = term.row_count();
-        let cols = term.column_count();
-        let texts: Vec<String> = (0..rows)
-            .map(|i| {
-                term.text_range_format(vte::Format::Text, top + i, 0, top + i, cols - 1)
-                    .0
-                    .map(|s| s.to_string())
-                    .unwrap_or_default()
-            })
-            .collect();
-        let found = find_markers(&texts);
+        let found = find_markers(&visible_rows(&term));
         if *self.imp().markers.borrow() != found {
             self.imp().markers.replace(found);
             self.queue_draw();

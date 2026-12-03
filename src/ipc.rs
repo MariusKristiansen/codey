@@ -75,8 +75,10 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
+const DEBUG_USAGE: &str = "usage: codey debug js <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
+
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)".into()
 }
 
 fn nearest_claude() -> Option<i32> {
@@ -125,6 +127,9 @@ pub fn request_tabless(req: Value) -> Result<Value, String> {
 
 pub fn cli(args: &[String]) -> Result<String, String> {
     let cmd = args.first().map(String::as_str).unwrap_or_default();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        return Ok(if cmd == "debug" { DEBUG_USAGE.into() } else { usage() });
+    }
     match cmd {
         "show" | "watch" => {
             let mut path = None;
@@ -213,10 +218,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 "action" => {
                     json!({ "cmd": "debug-action", "name": args.get(2).ok_or_else(usage)? })
                 }
-                _ => return Err(
-                    "usage: codey debug js <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png>"
-                        .into(),
-                ),
+                _ => return Err(DEBUG_USAGE.into()),
             };
             let reply = request(req)?;
             Ok(reply["result"]
