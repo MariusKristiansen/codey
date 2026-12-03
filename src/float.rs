@@ -66,6 +66,13 @@ impl App {
         tab.record.borrow().pane_open
     }
 
+    pub(crate) fn stage_open(self: &Rc<Self>, tab: &Rc<Tab>, id: u64) {
+        if !self.docked(tab) {
+            self.open_popup(tab, false);
+        }
+        self.stage_select(tab, id);
+    }
+
     pub(crate) fn open_popup(self: &Rc<Self>, tab: &Rc<Tab>, sticky: bool) {
         self.open_slide(tab, sticky, true);
     }
@@ -306,13 +313,7 @@ impl App {
                     }
                 }
             }
-            "open" => {
-                let id = msg["id"].as_u64().unwrap_or_default();
-                if !self.docked(tab) {
-                    self.open_popup(tab, false);
-                }
-                self.stage_select(tab, id);
-            }
+            "open" => self.stage_open(tab, msg["id"].as_u64().unwrap_or_default()),
             _ => {}
         }
     }

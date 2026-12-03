@@ -394,6 +394,30 @@ impl App {
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
         {
+            let weak_tab = Rc::downgrade(&tab);
+            let weak_app = Rc::downgrade(self);
+            let resolve_tab = weak_tab.clone();
+            gaps.connect(
+                Box::new(move |n| {
+                    let tab = resolve_tab.upgrade()?;
+                    let store = tab.store.borrow();
+                    let e = store.as_ref()?.entries.iter().find(|e| e.n == n && !e.expired)?;
+                    Some(gapview::Item {
+                        id: e.id,
+                        kind: e.kind.clone(),
+                        file: e.file.clone(),
+                        thumb: e.thumb.clone(),
+                        version: (e.version, e.thumb_version),
+                    })
+                }),
+                Box::new(move |id| {
+                    if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                        app.stage_open(&tab, id);
+                    }
+                }),
+            );
+        }
+        {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(&tab);
             handle.connect_clicked(move |_| {

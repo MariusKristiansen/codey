@@ -1,12 +1,14 @@
-//! Inline items in the terminal. A line holding `⟦codey:show <path>⟧` stays one
-//! line in the terminal (Claude Code owns the screen and counts its lines), but
-//! this view opens a gap under it and draws the item there: everything from the
-//! marker upward is drawn shifted up by the gap, so newer output stays where
-//! Claude Code put it and older text scrolls out of view, as in a chat.
+//! Inline items in the terminal. A line holding `⟦codey:#N⟧` (stage entry N)
+//! stays one line in the terminal (Claude Code owns the screen and counts its
+//! lines), but this view opens a gap under it and draws the entry there:
+//! everything from the marker upward is drawn shifted up by the gap, so newer
+//! output stays where Claude Code put it and older text scrolls out of view,
+//! as in a chat. Entries are the stage's snapshots, so an item never changes
+//! when its source file is overwritten.
 //!
 //! VTE handles the mouse by its own coordinates, which don't know about the
 //! shift, so the gaps close while a button is held (selecting text) and open
-//! again after release.
+//! again after release. A click on an item opens it on the stage instead.
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -15,17 +17,29 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use vte::prelude::*;
 
-const OPEN: &str = "⟦codey:show ";
+const OPEN: &str = "⟦codey:#";
 const CLOSE: char = '⟧';
 const MAX_HEIGHT: f32 = 320.0;
 const PAD: f32 = 8.0;
 
-/// A marker on screen: the visible row it ends on, and its item.
+/// A marker on screen: the visible row it ends on, and its stage entry number.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub row: i64,
-    pub path: String,
+    pub n: u64,
 }
+
+/// A stage entry as the inline view needs it.
+pub struct Item {
+    pub id: u64,
+    pub kind: String,
+    pub file: String,
+    pub thumb: Option<String>,
+    pub version: (u64, u64),
+}
+
+pub type Resolve = Box<dyn Fn(u64) -> Option<Item>>;
+pub type Open = Box<dyn Fn(u64)>;
 
 /// Markers in visible rows, given each row's text (top first). A marker may
 /// wrap over several rows; it is anchored on the row where it ends.
@@ -39,7 +53,9 @@ fn find_markers(rows: &[String]) -> Vec<Marker> {
                 match rest.find(CLOSE) {
                     Some(end) => {
                         acc.push_str(&rest[..end]);
-                        out.push(Marker { row: i as i64, path: acc.trim().to_string() });
+                        if let Ok(n) = acc.trim().parse() {
+                            out.push(Marker { row: i as i64, n });
+                        }
                         open = None;
                         rest = &rest[end + CLOSE.len_utf8()..];
                     }
@@ -90,6 +106,13 @@ fn visible_rows(term: &vte::Terminal) -> Vec<String> {
         .collect()
 }
 
+/// What an entry draws inline: its image, its playing video, or its preview.
+pub struct Media {
+    version: (u64, u64),
+    paintable: Option<gdk::Paintable>,
+    video: Option<gtk::MediaFile>,
+}
+
 mod imp {
     use super::*;
 
@@ -97,7 +120,11 @@ mod imp {
     pub struct GapView {
         pub term: RefCell<Option<vte::Terminal>>,
         pub markers: RefCell<Vec<Marker>>,
-        pub textures: RefCell<HashMap<String, Option<gdk::Texture>>>,
+        pub media: RefCell<HashMap<u64, Media>>,
+        pub resolve: RefCell<Option<Resolve>>,
+        pub open: RefCell<Option<Open>>,
+        pub drawn: RefCell<Vec<(graphene::Rect, u64)>>,
+        pub pressed_item: Cell<Option<u64>>,
         pub held: Cell<bool>,
     }
 
@@ -110,6 +137,11 @@ mod imp {
 
     impl ObjectImpl for GapView {
         fn dispose(&self) {
+            for m in self.media.borrow().values() {
+                if let Some(v) = &m.video {
+                    v.pause();
+                }
+            }
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
             }
@@ -138,8 +170,10 @@ mod imp {
             let obj = self.obj();
             let Some(child) = obj.first_child() else { return };
             let gaps = obj.gaps();
+            let mut drawn = Vec::new();
             if gaps.is_empty() {
                 obj.snapshot_child(&child, snapshot);
+                self.drawn.replace(drawn);
                 return;
             }
             let width = obj.width() as f32;
@@ -161,10 +195,12 @@ mod imp {
                 }
                 let gap_top = g.y - shift;
                 snapshot.append_color(&obj.background(), &graphene::Rect::new(0.0, gap_top, width, g.height));
-                if let Some(tex) = &g.texture {
-                    let (w, h) = g.size;
-                    snapshot.append_texture(tex, &graphene::Rect::new(g.x, gap_top + PAD, w, h));
-                }
+                let (w, h) = g.size;
+                snapshot.save();
+                snapshot.translate(&graphene::Point::new(g.x, gap_top + PAD));
+                g.paintable.snapshot(snapshot, w as f64, h as f64);
+                snapshot.restore();
+                drawn.push((graphene::Rect::new(g.x, gap_top + PAD, w, h), g.id));
                 shift -= g.height;
                 top = g.y;
             }
@@ -174,6 +210,7 @@ mod imp {
                 obj.snapshot_child(&child, snapshot);
                 snapshot.pop();
             }
+            self.drawn.replace(drawn);
         }
     }
 }
@@ -185,13 +222,14 @@ glib::wrapper! {
 }
 
 /// A gap as drawn: `y` is the bottom of the marker row in this view's
-/// unshifted coordinates; the texture sits inside it.
+/// unshifted coordinates; the item sits inside it.
 struct Gap {
+    id: u64,
     y: f32,
     x: f32,
     height: f32,
     size: (f32, f32),
-    texture: Option<gdk::Texture>,
+    paintable: gdk::Paintable,
 }
 
 impl GapView {
@@ -214,27 +252,40 @@ impl GapView {
                 }
             });
         }
-        let press = gtk::GestureClick::new();
+        let press = gtk::GestureDrag::new();
         press.set_button(0);
         press.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = v.downgrade();
-        press.connect_pressed(move |_, _, _, _| {
-            if let Some(v) = weak.upgrade() {
+        press.connect_drag_begin(move |g, x, y| {
+            let Some(v) = weak.upgrade() else { return };
+            let hit = (g.current_button() == gdk::BUTTON_PRIMARY)
+                .then(|| v.item_at(x as f32, y as f32))
+                .flatten();
+            if hit.is_some() {
+                g.set_state(gtk::EventSequenceState::Claimed);
+                v.imp().pressed_item.set(hit);
+            } else {
                 v.imp().held.set(true);
                 v.queue_draw();
             }
         });
         let weak = v.downgrade();
-        press.connect_released(move |_, _, _, _| {
-            if let Some(v) = weak.upgrade() {
-                v.imp().held.set(false);
-                v.queue_draw();
+        press.connect_drag_end(move |_, dx, dy| {
+            let Some(v) = weak.upgrade() else { return };
+            v.imp().held.set(false);
+            if let Some(id) = v.imp().pressed_item.take()
+                && dx * dx + dy * dy < 16.0
+                && let Some(open) = v.imp().open.borrow().as_ref()
+            {
+                open(id);
             }
+            v.queue_draw();
         });
         let weak = v.downgrade();
         press.connect_cancel(move |_, _| {
             if let Some(v) = weak.upgrade() {
                 v.imp().held.set(false);
+                v.imp().pressed_item.set(None);
                 v.queue_draw();
             }
         });
@@ -242,7 +293,24 @@ impl GapView {
         v
     }
 
-    /// Read the visible rows and find the markers in them.
+    /// `resolve` looks up stage entry N; `open` shows an entry (by id) on the stage.
+    pub fn connect(&self, resolve: Resolve, open: Open) {
+        self.imp().resolve.replace(Some(resolve));
+        self.imp().open.replace(Some(open));
+        self.rescan();
+    }
+
+    fn item_at(&self, x: f32, y: f32) -> Option<u64> {
+        self.imp()
+            .drawn
+            .borrow()
+            .iter()
+            .find(|(r, _)| r.contains_point(&graphene::Point::new(x, y)))
+            .map(|(_, id)| *id)
+    }
+
+    /// Read the visible rows, find the markers in them, and play only the
+    /// videos that are on screen.
     fn rescan(&self) {
         let Some(term) = self.imp().term.borrow().clone() else { return };
         let found = find_markers(&visible_rows(&term));
@@ -250,6 +318,23 @@ impl GapView {
             self.imp().markers.replace(found);
             self.queue_draw();
         }
+        let on_screen: Vec<u64> = self.items().iter().map(|i| i.id).collect();
+        for (id, m) in self.imp().media.borrow().iter() {
+            if let Some(v) = &m.video {
+                let show = on_screen.contains(id);
+                if show && !v.is_playing() {
+                    v.play();
+                } else if !show && v.is_playing() {
+                    v.pause();
+                }
+            }
+        }
+    }
+
+    fn items(&self) -> Vec<Item> {
+        let resolve = self.imp().resolve.borrow();
+        let Some(resolve) = resolve.as_ref() else { return Vec::new() };
+        self.imp().markers.borrow().iter().filter_map(|m| resolve(m.n)).collect()
     }
 
     fn background(&self) -> gdk::RGBA {
@@ -260,13 +345,46 @@ impl GapView {
             .map_or(gdk::RGBA::BLACK, |t| t.color_background_for_draw())
     }
 
-    fn texture(&self, path: &str) -> Option<gdk::Texture> {
-        self.imp()
-            .textures
-            .borrow_mut()
-            .entry(path.to_string())
-            .or_insert_with(|| gdk::Texture::from_filename(path).ok())
-            .clone()
+    fn load(&self, item: &Item) -> Media {
+        let texture = |path: &str| gdk::Texture::from_filename(path).ok().map(|t| t.upcast::<gdk::Paintable>());
+        let (paintable, video) = match item.kind.as_str() {
+            "image" => (texture(&item.file), None),
+            "video" => {
+                let media = gtk::MediaFile::for_filename(&item.file);
+                media.set_loop(true);
+                media.set_muted(true);
+                let weak = self.downgrade();
+                media.connect_invalidate_contents(move |_| {
+                    if let Some(v) = weak.upgrade() {
+                        v.queue_draw();
+                    }
+                });
+                let weak = self.downgrade();
+                media.connect_invalidate_size(move |_| {
+                    if let Some(v) = weak.upgrade() {
+                        v.queue_draw();
+                    }
+                });
+                if let Some(surface) = self.native().and_then(|n| n.surface()) {
+                    media.realize(&surface);
+                }
+                media.play();
+                (Some(media.clone().upcast()), Some(media))
+            }
+            _ => (item.thumb.as_deref().and_then(texture), None),
+        };
+        Media { version: item.version, paintable, video }
+    }
+
+    fn paintable(&self, item: &Item) -> Option<gdk::Paintable> {
+        let mut media = self.imp().media.borrow_mut();
+        if media.get(&item.id).is_none_or(|m| m.version != item.version) {
+            if let Some(old) = media.get(&item.id).and_then(|m| m.video.as_ref()) {
+                old.pause();
+            }
+            media.insert(item.id, self.load(item));
+        }
+        media.get(&item.id).and_then(|m| m.paintable.clone())
     }
 
     fn gaps(&self) -> Vec<Gap> {
@@ -281,26 +399,28 @@ impl GapView {
         #[allow(deprecated)]
         let pad = term.style_context().padding();
         let max_w = (self.width() as f32 * 0.6).max(64.0);
-        self.imp()
-            .markers
-            .borrow()
+        let markers = self.imp().markers.borrow().clone();
+        let resolve = self.imp().resolve.borrow();
+        let Some(resolve) = resolve.as_ref() else { return Vec::new() };
+        markers
             .iter()
-            .map(|m| {
-                let texture = self.texture(&m.path);
-                let size = texture.as_ref().map_or((0.0, 0.0), |t| {
-                    let (w, h) = (t.width() as f32, t.height() as f32);
-                    let scale = (max_w / w).min(MAX_HEIGHT / h).min(1.0);
-                    (w * scale, h * scale)
-                });
-                Gap {
+            .filter_map(|m| {
+                let item = resolve(m.n)?;
+                let paintable = self.paintable(&item)?;
+                let (w, h) = (paintable.intrinsic_width() as f32, paintable.intrinsic_height() as f32);
+                if w <= 0.0 || h <= 0.0 {
+                    return None;
+                }
+                let scale = (max_w / w).min(MAX_HEIGHT / h).min(1.0);
+                Some(Gap {
+                    id: item.id,
                     y: origin.y() + pad.top() as f32 + (m.row + 1) as f32 * ch,
                     x: origin.x() + pad.left() as f32 + 2.0 * term.char_width() as f32,
-                    height: if texture.is_some() { size.1 + 2.0 * PAD } else { 0.0 },
-                    size,
-                    texture,
-                }
+                    height: h * scale + 2.0 * PAD,
+                    size: (w * scale, h * scale),
+                    paintable,
+                })
             })
-            .filter(|g| g.height > 0.0)
             .collect()
     }
 }
@@ -315,19 +435,24 @@ mod tests {
 
     #[test]
     fn one_line_marker() {
-        let m = find_markers(&rows(&["text", "  ⟦codey:show /tmp/a.png⟧", "more"]));
-        assert_eq!(m, vec![Marker { row: 1, path: "/tmp/a.png".into() }]);
+        let m = find_markers(&rows(&["text", "  ⟦codey:#12⟧", "more"]));
+        assert_eq!(m, vec![Marker { row: 1, n: 12 }]);
     }
 
     #[test]
     fn wrapped_marker_anchors_on_last_row() {
-        let m = find_markers(&rows(&["⟦codey:show /tmp/very/lo", "ng/b.png⟧ tail"]));
-        assert_eq!(m, vec![Marker { row: 1, path: "/tmp/very/long/b.png".into() }]);
+        let m = find_markers(&rows(&["some text ⟦codey:#1", "23⟧ tail"]));
+        assert_eq!(m, vec![Marker { row: 1, n: 123 }]);
     }
 
     #[test]
     fn two_markers_on_one_row() {
-        let m = find_markers(&rows(&["⟦codey:show /a.png⟧ and ⟦codey:show /b.png⟧"]));
+        let m = find_markers(&rows(&["⟦codey:#1⟧ and ⟦codey:#2⟧"]));
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn not_a_number_is_ignored() {
+        assert!(find_markers(&rows(&["⟦codey:#x⟧", "⟦codey:show /a.png⟧"])).is_empty());
     }
 }
