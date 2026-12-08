@@ -1651,7 +1651,7 @@ fn main() -> glib::ExitCode {
             }
             return glib::ExitCode::SUCCESS;
         }
-        Some("show" | "watch" | "ask" | "debug" | "restart" | "close") => {
+        Some("show" | "watch" | "open" | "ask" | "debug" | "restart" | "close") => {
             return match ipc::cli(&argv) {
                 Ok(out) => {
                     println!("{out}");

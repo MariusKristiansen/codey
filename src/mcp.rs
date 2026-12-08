@@ -27,7 +27,8 @@ fn instructions() -> String {
         - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
         - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
         - To put a stage entry inline in your reply, write `⟦codey:#N⟧` on a line of its own in your message text (not in a tool call), where N is the number `show` returned (`present: quiet` is fine when the entry is only meant inline). codey draws the entry right under that line in the terminal, so {name} sees it where you talk about it: images as they are, videos playing muted on a loop, pages and documents as their preview. Clicking it opens the entry on the stage. The entry is the stage's snapshot, so overwriting the file later doesn't change what is shown.\n\
-        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool."
+        - To point {name} at code (where a change or bug is, the function you're discussing), use `open_file` with the path and line: it opens codey's files panel on that file, scrolled to the line and marking it.\n\
+        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool, and `codey open <file>[:line]` as `open_file`."
     )
 }
 
@@ -57,6 +58,18 @@ fn tools() -> Value {
                     "title": { "type": "string", "description": "Short label for the history strip" },
                     "present": { "type": "string", "enum": ["toast", "popup", "quiet"], "description": "As for show" },
                     "caption": { "type": "string", "description": "One short line for the toast" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "open_file",
+            "description": "Open a file in the user's codey files panel (an explorer with a syntax-highlighted preview, next to this terminal), scrolled to and marking a line. Use it to point the user at code: where a change or bug is, the function you're talking about, a config to look at. A folder opens expanded in the tree.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Absolute path of the file or folder" },
+                    "line": { "type": "integer", "description": "Optional 1-based line to scroll to and mark" }
                 },
                 "required": ["path"]
             }
@@ -99,6 +112,12 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
             let path = s("path").ok_or("path is required")?;
             let reply = ipc::request(ipc::show_request(name, path, s("title"), s("present"), s("caption")))?;
             Ok(format!("Shown on the codey stage as #{}.", reply["n"]))
+        }
+        "open_file" => {
+            let path = s("path").ok_or("path is required")?;
+            let line = args.get("line").and_then(|l| l.as_u64());
+            ipc::request(ipc::open_request(path, line))?;
+            Ok(format!("Opened {path} in the files panel."))
         }
         "ask" => {
             let question = s("question").ok_or("question is required")?;

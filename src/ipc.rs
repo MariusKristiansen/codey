@@ -77,8 +77,23 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
 
 const DEBUG_USAGE: &str = "usage: codey debug js [--panel files|diff] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
 
+/// `file:12` → (`file`, Some(12)), when the file doesn't itself end that way.
+pub fn split_line(arg: &str) -> (&str, Option<u64>) {
+    match arg.rsplit_once(':') {
+        Some((p, n)) if !std::path::Path::new(arg).exists() && !p.is_empty() => match n.parse() {
+            Ok(n) => (p, Some(n)),
+            Err(_) => (arg, None),
+        },
+        _ => (arg, None),
+    }
+}
+
+pub fn open_request(path: &str, line: Option<u64>) -> Value {
+    json!({ "cmd": "open", "path": path, "line": line })
+}
+
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)".into()
 }
 
 fn nearest_claude() -> Option<i32> {
@@ -153,6 +168,13 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             let path = path.ok_or_else(usage)?;
             let reply = request(show_request(cmd, &path, title.as_deref(), present.as_deref(), caption.as_deref()))?;
             Ok(format!("shown as #{}", reply["n"]))
+        }
+        "open" => {
+            let arg = args.get(1).ok_or_else(usage)?;
+            let (path, line) = split_line(arg);
+            let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+            request(open_request(&path.to_string_lossy(), line))?;
+            Ok(format!("opened {} in the files panel", path.display()))
         }
         "ask" => {
             let question = args.get(1).ok_or_else(usage)?;

@@ -21,6 +21,7 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache
 pub struct FilesState {
     pub page: RefCell<Option<Rc<PanelPage>>>,
     chosen: RefCell<Option<String>>,
+    extra: RefCell<Vec<String>>,
     running: Cell<bool>,
     again: Cell<bool>,
 }
@@ -60,11 +61,16 @@ fn walk(root: &Path) -> (Vec<String>, bool) {
 }
 
 /// The roots to pick from, and the chosen root's files with git status codes.
-fn tree(cwd: &str, edited: &[String], chosen: Option<String>) -> Value {
+fn tree(cwd: &str, edited: &[String], extra: &[String], chosen: Option<String>) -> Value {
     let mut roots = crate::diff::known_repos(cwd, edited);
     let in_repo = roots.iter().any(|r| Path::new(cwd).starts_with(r));
     if !in_repo && Path::new(cwd).is_dir() {
         roots.push(cwd.to_string());
+    }
+    for r in extra {
+        if !roots.contains(r) && Path::new(r).is_dir() {
+            roots.push(r.clone());
+        }
     }
     let Some(root) = chosen.filter(|c| roots.contains(c)).or_else(|| roots.first().cloned()) else {
         return json!({ "error": "the tab's folder is gone" });
@@ -151,7 +157,42 @@ fn preview(root: &str, rel: &str) -> Value {
     json!({ "path": rel, "kind": "text", "size": size, "lines": lines, "text": text, "lang": lang, "code": code })
 }
 
+/// The folder to list for a file: the tab's root that holds it, else its
+/// repository, else its own folder.
+fn root_for(path: &Path, roots: &[String]) -> String {
+    if let Some(r) = roots.iter().filter(|r| path.starts_with(r)).max_by_key(|r| r.len()) {
+        return r.clone();
+    }
+    let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+    crate::diff::root_of(dir).unwrap_or_else(|| dir.to_string_lossy().into_owned())
+}
+
 impl App {
+    /// Opens the files panel on a file (or folder), scrolled to `line`.
+    pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>) -> Result<(), String> {
+        let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+        let (cwd, edited) = {
+            let r = tab.record.borrow();
+            (r.cwd.clone(), r.repos.clone())
+        };
+        let mut roots = crate::diff::known_repos(&cwd, &edited);
+        roots.push(cwd);
+        roots.extend(tab.files.extra.borrow().iter().cloned());
+        let root = root_for(&path, &roots);
+        if !roots.contains(&root) {
+            tab.files.extra.borrow_mut().push(root.clone());
+        }
+        let rel = path.strip_prefix(&root).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        tab.files.chosen.replace(Some(root.clone()));
+        self.ensure_files(tab);
+        if !self.panel_visible(tab, Panel::Files) {
+            self.open_slide(tab, Panel::Files, true, false);
+        }
+        files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": path.is_dir(), "line": line })));
+        self.files_refresh(tab);
+        Ok(())
+    }
+
     pub(crate) fn ensure_files(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
         if let Some(p) = tab.files.page.borrow().as_ref() {
             return p.web.clone();
@@ -208,10 +249,11 @@ impl App {
             (r.cwd.clone(), r.repos.clone())
         };
         let chosen = tab.files.chosen.borrow().clone();
+        let extra = tab.files.extra.borrow().clone();
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         glib::spawn_future_local(async move {
-            let data = gio::spawn_blocking(move || tree(&cwd, &edited, chosen)).await;
+            let data = gio::spawn_blocking(move || tree(&cwd, &edited, &extra, chosen)).await;
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             tab.files.running.set(false);
             if let Ok(data) = data {

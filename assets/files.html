@@ -47,6 +47,8 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .code pre { margin: 0; padding: 6px 0; }
 .code .ln { color: var(--dim); text-align: right; padding: 6px 8px 6px 10px; user-select: none; opacity: .7; border-right: 1px solid var(--line); }
 .code .tx { padding: 6px 12px; tab-size: 4; }
+.code { position: relative; }
+.mark { position: absolute; left: 0; right: 0; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); border-left: 3px solid var(--accent); }
 .img { min-height: 100%; display: grid; place-items: center; padding: 12px; background: repeating-conic-gradient(rgba(128,128,128,.14) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .img img { max-width: 100%; max-height: calc(100vh - 140px); }
 iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
@@ -76,6 +78,22 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, lastPreview = null;
+  let pending = null, line = null;
+
+  function reveal(r) {
+    pending = null;
+    const parts = r.path ? r.path.split('/') : [];
+    for (let i = 1; i < parts.length + (r.dir ? 1 : 0); i++) open.add(parts.slice(0, i).join('/'));
+    $('filter').value = '';
+    if (r.dir || !r.path) { renderTree(); return; }
+    line = r.line || null;
+    if (line) rendered = false;
+    current = r.path;
+    lastPreview = null;
+    renderTree();
+    $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
+    post({ type: 'open', root, path: r.path });
+  }
 
   function build(files, status) {
     const top = { dirs: new Map(), files: [], changed: false };
@@ -141,6 +159,7 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
 
   function select(path) {
     current = path;
+    line = null;
     const parts = path.split('/');
     for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/'));
     renderTree();
@@ -188,6 +207,18 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
       body.append(el('div', 'empty', p.text));
     }
     body.scrollTop = scroll;
+    if (line) {
+      const tx = body.querySelector('.tx');
+      if (tx) {
+        const top = parseFloat(getComputedStyle(tx).paddingTop), bottom = parseFloat(getComputedStyle(tx).paddingBottom);
+        const lh = (tx.getBoundingClientRect().height - top - bottom) / (p.text.endsWith('\n') ? p.text.slice(0, -1) : p.text).split('\n').length;
+        const mark = el('div', 'mark');
+        mark.style.top = `${top + (line - 1) * lh}px`;
+        mark.style.height = `${lh}px`;
+        tx.parentNode.append(mark);
+        if (!same) body.scrollTop = Math.max(0, top + (line - 1) * lh - body.clientHeight / 3);
+      }
+    }
   }
 
   $('filter').addEventListener('input', renderTree);
@@ -219,7 +250,11 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
       data = d;
       tree = d.error ? null : build(d.files, d.status);
       renderTree();
-      if (current && data.files && data.files.includes(current)) post({ type: 'open', root, path: current });
+      if (pending && pending.root === root) reveal(pending);
+      else if (current && data.files && data.files.includes(current)) post({ type: 'open', root, path: current });
+    },
+    reveal(r) {
+      if (data && !data.error && r.root === root) reveal(r); else pending = r;
     },
     preview(p) { if (p.path === current) renderPreview(p); },
   };

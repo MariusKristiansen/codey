@@ -70,7 +70,7 @@ fn edited_path(input: &Value) -> Option<&str> {
     input.get("file_path").or_else(|| input.get("notebook_path")).and_then(Value::as_str)
 }
 
-fn root_of(dir: &Path) -> Option<String> {
+pub(crate) fn root_of(dir: &Path) -> Option<String> {
     let dir = dir.ancestors().find(|d| d.is_dir())?;
     git(dir, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
