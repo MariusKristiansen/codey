@@ -25,8 +25,8 @@ pub fn css() -> String {
     let theme = |name| css_for_theme_with_class_style(themes.get(name), STYLE).unwrap_or_default();
     format!(
         "{}\n@media (prefers-color-scheme: light) {{\n{}\n}}",
-        theme(EmbeddedThemeName::OneHalfDark),
-        theme(EmbeddedThemeName::OneHalfLight)
+        theme(EmbeddedThemeName::Nord),
+        theme(EmbeddedThemeName::Github)
     )
 }
 
