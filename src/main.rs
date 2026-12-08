@@ -362,11 +362,11 @@ impl App {
                 (panel, button)
             })
             .collect();
+        let overlay = gtk::Overlay::builder().child(&paned).hexpand(true).build();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        row.append(&paned);
+        row.append(&overlay);
         row.append(&strip);
-        let overlay = gtk::Overlay::builder().child(&row).build();
-        let page = win.view.append(&overlay);
+        let page = win.view.append(&row);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
 
