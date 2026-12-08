@@ -125,10 +125,9 @@ fn mime(ext: &str) -> Option<&'static str> {
     })
 }
 
-fn scheme_uri(path: &Path, dir: bool) -> String {
+fn scheme_uri(path: &Path) -> String {
     let uri = glib::filename_to_uri(path, None).map(|u| u.to_string()).unwrap_or_default();
-    let uri = format!("{SCHEME}{}", uri.strip_prefix("file").unwrap_or(&uri));
-    if dir && !uri.ends_with('/') { format!("{uri}/") } else { uri }
+    format!("{SCHEME}{}", uri.strip_prefix("file").unwrap_or(&uri))
 }
 
 fn not_found(req: &webkit::URISchemeRequest) {
@@ -151,6 +150,14 @@ impl App {
             let Some(size) = std::fs::metadata(&path).ok().filter(|m| allowed && m.is_file()).map(|m| m.len()) else {
                 return not_found(req);
             };
+            let query = uri.split('#').next().unwrap_or_default().split_once('?').map(|(_, q)| q).unwrap_or_default();
+            if query.split('&').any(|p| p == "render") && is_markdown(&path) {
+                let Ok(text) = std::fs::read(&path) else { return not_found(req) };
+                let html = glib::Bytes::from_owned(markdown_page(&String::from_utf8_lossy(&text)).into_bytes());
+                let len = html.len() as i64;
+                req.finish(&gio::MemoryInputStream::from_bytes(&html), len, Some("text/html"));
+                return;
+            }
             let file = gio::File::for_path(&path);
             match file.read(None::<&gio::Cancellable>) {
                 Ok(stream) => {
@@ -164,6 +171,58 @@ impl App {
     }
 }
 
+fn is_markdown(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
+}
+
+const MARKDOWN_STYLE: &str = ":root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4;--hit:rgba(196,85,47,.14)}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b;--hit:rgba(232,135,95,.16)}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}:target{background:var(--hit);border-radius:4px}";
+
+/// GitHub's heading anchors: lower case, punctuation dropped, spaces as
+/// hyphens, repeats numbered.
+fn slug(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A Markdown file as a page of its own, so its links resolve against its
+/// address and `#heading` links scroll within it, as on GitHub.
+fn markdown_page(text: &str) -> String {
+    use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
+    let events: Vec<Event> = Parser::new_ext(text, Options::all()).collect();
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(events.len());
+    for (i, event) in events.iter().enumerate() {
+        match event {
+            Event::Start(Tag::Heading { level, id: None, classes, attrs }) => {
+                let title: String = events[i + 1..]
+                    .iter()
+                    .take_while(|e| !matches!(e, Event::End(TagEnd::Heading(_))))
+                    .filter_map(|e| match e {
+                        Event::Text(t) | Event::Code(t) => Some(t.as_ref()),
+                        _ => None,
+                    })
+                    .collect();
+                let base = slug(&title);
+                let n = seen.entry(base.clone()).or_default();
+                let id = if *n == 0 { base } else { format!("{base}-{n}") };
+                *n += 1;
+                out.push(Event::Start(Tag::Heading { level: *level, id: Some(CowStr::from(id)), classes: classes.clone(), attrs: attrs.clone() }));
+            }
+            e => out.push(e.clone()),
+        }
+    }
+    let mut html = format!("<!doctype html><meta charset=utf-8><style>{MARKDOWN_STYLE}</style>");
+    pulldown_cmark::html::push_html(&mut html, out.into_iter());
+    html
+}
+
 fn preview(root: &str, rel: &str) -> Value {
     let path = Path::new(root).join(rel);
     if !path.starts_with(root) || rel.split('/').any(|c| c == "..") {
@@ -172,7 +231,7 @@ fn preview(root: &str, rel: &str) -> Value {
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     if mime(&ext).is_some() {
-        return json!({ "path": rel, "kind": "image", "size": size, "url": scheme_uri(&path, false) });
+        return json!({ "path": rel, "kind": "image", "size": size, "url": scheme_uri(&path) });
     }
     if size > MAX_TEXT {
         return json!({ "path": rel, "kind": "binary", "size": size, "text": "too large to preview" });
@@ -190,11 +249,9 @@ fn preview(root: &str, rel: &str) -> Value {
         Some((lang, code)) => (Some(lang), Some(code)),
         None => (None, None),
     };
-    if matches!(ext.as_str(), "md" | "markdown") {
-        let mut html = String::new();
-        pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(&text, pulldown_cmark::Options::all()));
-        let base = scheme_uri(path.parent().unwrap_or(Path::new(root)), true);
-        return json!({ "path": rel, "kind": "markdown", "size": size, "lines": lines, "text": text, "lang": lang, "code": code, "html": html, "base": base });
+    if is_markdown(&path) {
+        let page = format!("{}?render", scheme_uri(&path));
+        return json!({ "path": rel, "kind": "markdown", "size": size, "lines": lines, "text": text, "lang": lang, "code": code, "page": page });
     }
     json!({ "path": rel, "kind": "text", "size": size, "lines": lines, "text": text, "lang": lang, "code": code })
 }
@@ -225,7 +282,7 @@ impl App {
     }
 
     /// Opens the files panel on a file (or folder), scrolled to `line`.
-    pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>) -> Result<(), String> {
+    pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>, anchor: Option<&str>) -> Result<(), String> {
         let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
         let (cwd, edited) = {
             let r = tab.record.borrow();
@@ -244,7 +301,7 @@ impl App {
         if !self.panel_visible(tab, Panel::Files) {
             self.open_slide(tab, Panel::Files, true, false);
         }
-        files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": path.is_dir(), "line": line })));
+        files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": path.is_dir(), "line": line, "anchor": anchor })));
         self.files_refresh(tab);
         Ok(())
     }
@@ -269,7 +326,8 @@ impl App {
             else {
                 return false;
             };
-            if uri.starts_with("file:") || uri.starts_with("about:") {
+            let own_page = uri.starts_with(SCHEME) && uri.split('#').next().is_some_and(|u| u.ends_with("?render"));
+            if uri.starts_with("file:") || uri.starts_with("about:") || own_page {
                 return false;
             }
             decision.ignore();
@@ -291,11 +349,15 @@ impl App {
             return;
         }
         let Some(rest) = uri.strip_prefix(SCHEME) else { return };
-        let file_uri = format!("file{}", rest.split(['?', '#']).next().unwrap_or_default());
+        let (rest, anchor) = match rest.split_once('#') {
+            Some((r, a)) => (r, Some(a).filter(|a| !a.is_empty())),
+            None => (rest, None),
+        };
+        let file_uri = format!("file{}", rest.split('?').next().unwrap_or_default());
         let Ok((path, _)) = glib::filename_from_uri(&file_uri) else { return };
         let Ok(path) = path.canonicalize() else { return };
         if tab.files.roots.borrow().iter().any(|r| path.starts_with(r)) {
-            let _ = self.files_open(tab, &path, None);
+            let _ = self.files_open(tab, &path, None, anchor);
         }
     }
 
@@ -385,5 +447,19 @@ impl App {
 pub(crate) fn files_js(tab: &Tab, script: &str) {
     if let Some(page) = tab.files.page.borrow().clone() {
         page.js(script);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headings_get_github_anchors() {
+        let page = markdown_page("# Hello, World!\n\n## Hello, World!\n\n## The `files` panel {#custom}\n");
+        assert!(page.contains(r#"<h1 id="hello-world">"#), "{page}");
+        assert!(page.contains(r#"<h2 id="hello-world-1">"#), "{page}");
+        assert!(page.contains(r#"<h2 id="custom">"#), "{page}");
+        assert_eq!(slug("Keys & shortcuts (GTK)"), "keys--shortcuts-gtk");
     }
 }

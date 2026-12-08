@@ -113,7 +113,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, preview = null;
-  let pending = null, line = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
+  let frame = null, pending = null, line = null, anchor = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
 
   const changes = () => diff && !diff.error && diff.selected === root ? diff : null;
   const changed = path => changes()?.files.find(f => f.path === path) || null;
@@ -292,6 +292,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   function select(path, mode) {
     current = path;
     line = null;
+    anchor = null;
     const f = changed(path);
     vmode = mode || (f && (scope === 'changes' || f.status === 'D') ? 'diff' : 'file');
     if (!f) vmode = 'file';
@@ -308,7 +309,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (scope === 'changes' && !changed(r.path)) setScope('all');
     current = r.path;
     line = r.line || null;
+    anchor = r.anchor || null;
     if (line) rendered = false;
+    if (anchor) rendered = true;
     vmode = 'file';
     expandTo(r.path);
     renderTree();
@@ -318,10 +321,6 @@ tr.meta td { color: var(--dim); font-style: italic; }
 
   function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
 
-  function themedDoc(html, base) {
-    const href = base ? `<base href="${base.replace(/"/g, '&quot;')}">` : '';
-    return `<!doctype html><meta charset=utf-8>${href}<style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>${html}`;
-  }
 
   function showView(fresh) {
     if (!current) { $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); shown = null; return; }
@@ -367,8 +366,13 @@ tr.meta td { color: var(--dim); font-style: italic; }
     return body;
   }
 
+  const pageSrc = p => p.page + (anchor ? `#${anchor}` : '');
+
   function render() {
     const key = `${root}\0${current}\0${vmode}`;
+    const p = preview;
+    if (vmode === 'file' && p && p.path === current && p.kind === 'markdown' && rendered && frame?.isConnected
+        && shown === key && frame.dataset.src === pageSrc(p) && frame.dataset.text === p.text) return;
     const old = $('view').querySelector('.vbody');
     const scroll = shown === key && old ? old.scrollTop : null;
     shown = key;
@@ -435,7 +439,13 @@ tr.meta td { color: var(--dim); font-style: italic; }
       return;
     }
     if (p.kind === 'markdown' && rendered) {
-      const fr = el('iframe'); fr.setAttribute('sandbox', ''); fr.srcdoc = themedDoc(p.html, p.base); body.append(fr);
+      const fr = el('iframe');
+      fr.setAttribute('sandbox', '');
+      fr.dataset.src = pageSrc(p);
+      fr.dataset.text = p.text;
+      fr.src = fr.dataset.src;
+      frame = fr;
+      body.append(fr);
       return;
     }
     if (p.kind !== 'text' && p.kind !== 'markdown') { body.append(el('div', 'empty', p.text)); return; }
