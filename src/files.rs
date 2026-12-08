@@ -318,15 +318,17 @@ impl App {
             if kind != webkit::PolicyDecisionType::NavigationAction {
                 return false;
             }
-            let Some(uri) = decision
-                .downcast_ref::<webkit::NavigationPolicyDecision>()
-                .and_then(|d| d.navigation_action())
-                .and_then(|a| a.request())
-                .and_then(|r| r.uri())
-            else {
+            let Some(action) = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|d| d.navigation_action()) else {
                 return false;
             };
+            let Some(uri) = action.request().and_then(|r| r.uri()) else { return false };
             let own_page = uri.starts_with(SCHEME) && uri.split('#').next().is_some_and(|u| u.ends_with("?render"));
+            if own_page
+                && action.navigation_type() == webkit::NavigationType::LinkClicked
+                && let (Some((_, anchor)), Some(tab)) = (uri.split_once('#'), weak_tab.upgrade())
+            {
+                files_js(&tab, &format!("codey.anchored({})", json!(anchor)));
+            }
             if uri.starts_with("file:") || uri.starts_with("about:") || own_page {
                 return false;
             }
@@ -336,6 +338,37 @@ impl App {
             }
             true
         });
+        let click = gtk::GestureClick::new();
+        click.set_button(0);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(tab);
+        click.connect_pressed(move |g, _, _, _| {
+            let step = match g.current_button() {
+                8 => -1,
+                9 => 1,
+                _ => return,
+            };
+            g.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(tab) = weak.upgrade() {
+                files_js(&tab, &format!("codey.travel({step})"));
+            }
+        });
+        web.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(tab);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let step = match key {
+                gtk::gdk::Key::Left if state.contains(gtk::gdk::ModifierType::ALT_MASK) => -1,
+                gtk::gdk::Key::Right if state.contains(gtk::gdk::ModifierType::ALT_MASK) => 1,
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(tab) = weak.upgrade() {
+                files_js(&tab, &format!("codey.travel({step})"));
+            }
+            glib::Propagation::Stop
+        });
+        web.add_controller(keys);
         tab.files.page.replace(Some(page));
         web
     }

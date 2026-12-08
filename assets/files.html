@@ -289,6 +289,43 @@ tr.meta td { color: var(--dim); font-style: italic; }
     for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/'));
   }
 
+  let past = [], at = -1, travelling = false;
+
+  function visit() {
+    if (travelling || !current) return;
+    const e = { root, path: current, vmode, anchor, line };
+    const c = past[at];
+    if (c && c.root === e.root && c.path === e.path && c.anchor === e.anchor && c.line === e.line) { past[at] = e; return; }
+    past = past.slice(0, at + 1);
+    past.push(e);
+    if (past.length > 200) past.shift();
+    at = past.length - 1;
+  }
+
+  function travel(step) {
+    const i = at + step;
+    if (i < 0 || i >= past.length) return;
+    at = i;
+    const e = past[i];
+    if (e.root !== root) { pending = { ...e, history: true }; post({ type: 'root', root: e.root }); return; }
+    goTo(e);
+  }
+
+  function goTo(e) {
+    pending = null;
+    travelling = true;
+    const samePage = e.path === current && e.vmode === vmode && frame?.isConnected && preview?.path === e.path && preview.kind === 'markdown' && rendered;
+    current = e.path; vmode = e.vmode; line = e.line || null; anchor = e.anchor || null;
+    if (anchor) rendered = true;
+    if (scope === 'changes' && !changed(current)) setScope('all');
+    expandTo(current);
+    renderTree();
+    $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'nearest' });
+    if (samePage && rendered) { frame.dataset.src = pageSrc(preview); frame.src = frame.dataset.src; }
+    else showView(true);
+    travelling = false;
+  }
+
   function select(path, mode) {
     current = path;
     line = null;
@@ -299,6 +336,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     expandTo(path);
     renderTree();
     showView();
+    visit();
   }
 
   function reveal(r) {
@@ -317,6 +355,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     renderTree();
     $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
     showView(true);
+    visit();
   }
 
   function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
@@ -355,7 +394,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       for (const [m, label] of [['file', 'File'], ['diff', 'Diff']]) {
         const b = el('button', vmode === m ? 'on' : '', label);
         b.disabled = m === 'file' && f.status === 'D';
-        b.addEventListener('click', () => { if (vmode !== m) { vmode = m; showView(); } });
+        b.addEventListener('click', () => { if (vmode !== m) { vmode = m; showView(); visit(); } });
         seg.append(b);
       }
       head.append(seg);
@@ -531,7 +570,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       tree = d.error ? null : build(d.files);
       renderTitle();
       renderTree();
-      if (pending && pending.root === root) reveal(pending);
+      if (pending && pending.root === root) pending.history ? goTo(pending) : reveal(pending);
       else if (current && vmode === 'file' && data.files?.includes(current)) post({ type: 'open', root, path: current });
     },
     diff(d) {
@@ -549,6 +588,12 @@ tr.meta td { color: var(--dim); font-style: italic; }
     },
     reveal(r) {
       if (data && !data.error && r.root === root) reveal(r); else pending = r;
+    },
+    travel,
+    anchored(a) {
+      anchor = a || null;
+      if (frame && preview) frame.dataset.src = pageSrc(preview);
+      visit();
     },
     preview(p) {
       if (p.path !== current) return;
