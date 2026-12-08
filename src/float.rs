@@ -11,7 +11,49 @@ use webkit::prelude::*;
 const POPUP_SECS: u64 = 20;
 const TOAST_WIDTH: i32 = 360;
 
+/// A panel on the strip at the tab's right edge. Each one slides in over the
+/// terminal or is pinned next to it; one shows at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Stage,
+    Diff,
+}
+
+impl Panel {
+    pub const ALL: [Panel; 2] = [Panel::Stage, Panel::Diff];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Panel::Stage => "stage",
+            Panel::Diff => "diff",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Panel> {
+        Panel::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+pub(crate) fn panel_mode(tab: &Tab, panel: Panel, mode: &str) {
+    match panel {
+        Panel::Stage => crate::pane::stage_mode(tab, mode),
+        Panel::Diff => crate::diff::diff_js(tab, &format!("codey.mode('{mode}')")),
+    }
+}
+
+fn detach(tab: &Tab, widget: &gtk::Widget) {
+    let Some(parent) = widget.parent() else { return };
+    if parent == *tab.paned.upcast_ref::<gtk::Widget>() {
+        tab.paned.set_end_child(None::<&gtk::Widget>);
+    } else if let Some(b) = parent.downcast_ref::<gtk::Box>() {
+        b.remove(widget);
+    } else {
+        widget.unparent();
+    }
+}
+
 pub struct Popup {
+    panel: Panel,
     revealer: gtk::Revealer,
     frame: gtk::Box,
     motion: gtk::EventControllerMotion,
@@ -49,21 +91,128 @@ fn toast_js(tab: &Tab, script: &str) {
     }
 }
 
-fn finish_close(tab: &Rc<Tab>) {
-    let Some(p) = tab.popup.borrow_mut().take() else { return };
-    let web = tab.web.borrow().clone();
-    if let Some(web) = web {
-        p.frame.remove(&web);
-        tab.paned.set_end_child(Some(&web));
-        web.set_visible(tab.record.borrow().pane_open);
+impl Popup {
+    pub fn panel(&self) -> Panel {
+        self.panel
     }
-    tab.overlay.remove_overlay(&p.revealer);
-    crate::pane::stage_mode(tab, if tab.record.borrow().pane_open { "pinned" } else { "hidden" });
 }
 
 impl App {
+    fn finish_close(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(p) = tab.popup.borrow_mut().take() else { return };
+        while let Some(child) = p.frame.first_child() {
+            p.frame.remove(&child);
+        }
+        tab.overlay.remove_overlay(&p.revealer);
+        self.panel_hidden(tab, p.panel);
+    }
+
+    fn panel_hidden(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        panel_mode(tab, panel, "hidden");
+        if panel == Panel::Diff {
+            self.diff_shown(tab, false);
+        }
+        self.sync_strip(tab);
+    }
+
+    fn panel_showing(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, mode: &str) {
+        panel_mode(tab, panel, mode);
+        if panel == Panel::Diff {
+            self.diff_shown(tab, true);
+        }
+        self.sync_strip(tab);
+    }
+
+    pub(crate) fn pinned(&self, tab: &Tab) -> Option<Panel> {
+        tab.record.borrow().pinned.as_deref().and_then(Panel::from_name)
+    }
+
+    /// Whether the stage is pinned next to the terminal.
     pub(crate) fn docked(&self, tab: &Tab) -> bool {
-        tab.record.borrow().pane_open
+        self.pinned(tab) == Some(Panel::Stage)
+    }
+
+    fn panel_widget(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) -> gtk::Widget {
+        match panel {
+            Panel::Stage => self.ensure_web(tab).upcast(),
+            Panel::Diff => self.ensure_diff(tab).upcast(),
+        }
+    }
+
+    fn panel_width(&self, tab: &Tab, panel: Panel, total: i32) -> i32 {
+        tab.record
+            .borrow()
+            .panel_widths
+            .get(panel.name())
+            .copied()
+            .unwrap_or(if total > 0 { (total as f64 * 0.42) as i32 } else { 560 })
+    }
+
+    pub(crate) fn sync_strip(&self, tab: &Tab) {
+        let pinned = self.pinned(tab);
+        let sliding = tab.popup.borrow().as_ref().map(|p| p.panel);
+        for (panel, button) in &tab.panel_buttons {
+            if pinned == Some(*panel) || sliding == Some(*panel) {
+                button.add_css_class("codey-panel-active");
+            } else {
+                button.remove_css_class("codey-panel-active");
+            }
+        }
+    }
+
+    pub(crate) fn panel_button_visible(&self, tab: &Tab, panel: Panel, visible: bool) {
+        for (p, button) in &tab.panel_buttons {
+            if *p == panel {
+                button.set_visible(visible);
+            }
+        }
+    }
+
+    pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        self.close_popup_now(tab);
+        if let Some(old) = self.pinned(tab)
+            && old != panel
+        {
+            tab.paned.set_end_child(None::<&gtk::Widget>);
+            tab.record.borrow_mut().pinned = None;
+            self.panel_hidden(tab, old);
+        }
+        let widget = self.panel_widget(tab, panel);
+        if self.pinned(tab) != Some(panel) {
+            tab.record.borrow_mut().pinned = Some(panel.name().into());
+            self.save_if_changed();
+        }
+        if tab.paned.end_child().as_ref() != Some(&widget) {
+            detach(tab, &widget);
+            tab.paned.set_end_child(Some(&widget));
+        }
+        widget.set_visible(true);
+        let total = tab.paned.width();
+        let width = self.panel_width(tab, panel, total);
+        tab.paned.set_position(if total > 0 { (total - width).max(200) } else { 560 });
+        self.panel_showing(tab, panel, "pinned");
+    }
+
+    pub(crate) fn unpin(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(panel) = self.pinned(tab) else { return };
+        tab.paned.set_end_child(None::<&gtk::Widget>);
+        tab.record.borrow_mut().pinned = None;
+        self.save_if_changed();
+        self.panel_hidden(tab, panel);
+        tab.term.grab_focus();
+    }
+
+    pub(crate) fn toggle_panel(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        if panel == Panel::Stage && tab.store.borrow().is_none() {
+            self.load_store(tab);
+        }
+        if self.pinned(tab) == Some(panel) {
+            self.unpin(tab);
+        } else if tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel) {
+            self.close_popup(tab);
+        } else {
+            self.open_slide(tab, panel, false, false);
+        }
     }
 
     pub(crate) fn stage_open(self: &Rc<Self>, tab: &Rc<Tab>, id: u64) {
@@ -74,12 +223,15 @@ impl App {
     }
 
     pub(crate) fn open_popup(self: &Rc<Self>, tab: &Rc<Tab>, sticky: bool) {
-        self.open_slide(tab, sticky, true);
+        self.open_slide(tab, Panel::Stage, sticky, true);
     }
 
-    pub(crate) fn open_slide(self: &Rc<Self>, tab: &Rc<Tab>, sticky: bool, timed: bool) {
-        if self.docked(tab) {
+    pub(crate) fn open_slide(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, sticky: bool, timed: bool) {
+        if self.pinned(tab) == Some(panel) {
             return;
+        }
+        if tab.popup.borrow().as_ref().is_some_and(|p| p.panel != panel) {
+            self.close_popup_now(tab);
         }
         let existing = {
             let mut slot = tab.popup.borrow_mut();
@@ -97,21 +249,11 @@ impl App {
             self.arm_popup_timer(tab);
             return;
         }
-        let web = self.ensure_web(tab);
-        if tab.paned.end_child().as_ref() == Some(web.upcast_ref::<gtk::Widget>()) {
-            tab.paned.set_end_child(None::<&gtk::Widget>);
-        } else if web.parent().is_some() {
-            web.unparent();
-        }
+        let web = self.panel_widget(tab, panel);
+        detach(tab, &web);
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("codey-slide");
-        let width = tab
-            .record
-            .borrow()
-            .pane_width
-            .unwrap_or(((tab.overlay.width() as f64) * 0.42) as i32)
-            .min(tab.overlay.width() - 60)
-            .max(320);
+        let width = self.panel_width(tab, panel, tab.overlay.width()).min(tab.overlay.width() - 60).max(320);
         frame.set_size_request(width, -1);
         web.set_visible(true);
         web.set_vexpand(true);
@@ -127,8 +269,8 @@ impl App {
         frame.add_controller(motion.clone());
         tab.overlay.add_overlay(&revealer);
         revealer.set_reveal_child(true);
-        crate::pane::stage_mode(tab, "floating");
-        *tab.popup.borrow_mut() = Some(Popup { revealer, frame, motion, timer: None, sticky, timed });
+        *tab.popup.borrow_mut() = Some(Popup { panel, revealer, frame, motion, timer: None, sticky, timed });
+        self.panel_showing(tab, panel, "floating");
         self.arm_popup_timer(tab);
     }
 
@@ -181,14 +323,14 @@ impl App {
         }
     }
 
-    pub(crate) fn dismiss_slide(&self, tab: &Rc<Tab>) {
+    pub(crate) fn dismiss_slide(self: &Rc<Self>, tab: &Rc<Tab>) {
         let dismiss = tab.popup.borrow().as_ref().is_some_and(|p| !p.sticky);
         if dismiss {
             self.close_popup(tab);
         }
     }
 
-    pub(crate) fn close_popup(&self, tab: &Rc<Tab>) {
+    pub(crate) fn close_popup(self: &Rc<Self>, tab: &Rc<Tab>) {
         let revealer = {
             let mut slot = tab.popup.borrow_mut();
             let Some(p) = slot.as_mut() else { return };
@@ -198,23 +340,24 @@ impl App {
             p.revealer.set_reveal_child(false);
             p.revealer.clone()
         };
+        let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         glib::timeout_add_local_once(Duration::from_millis(220), move || {
-            let Some(tab) = weak_tab.upgrade() else { return };
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             let still = tab.popup.borrow().as_ref().is_some_and(|p| p.revealer == revealer && !p.revealer.reveals_child());
             if still {
-                finish_close(&tab);
+                app.finish_close(&tab);
             }
         });
     }
 
-    pub(crate) fn close_popup_now(&self, tab: &Rc<Tab>) {
+    pub(crate) fn close_popup_now(self: &Rc<Self>, tab: &Rc<Tab>) {
         if let Some(p) = tab.popup.borrow_mut().as_mut()
             && let Some(t) = p.timer.take()
         {
             t.remove();
         }
-        finish_close(tab);
+        self.finish_close(tab);
     }
 
     fn ensure_toasts(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {

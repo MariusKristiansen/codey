@@ -1,3 +1,4 @@
+use crate::float::Panel;
 use crate::stage::{self, Entry, Note, Region, Store};
 use crate::{App, Tab, ipc};
 use adw::prelude::*;
@@ -622,8 +623,6 @@ impl App {
         web.set_hexpand(true);
         web.set_vexpand(true);
         web.load_uri(&self.stage_uri);
-        tab.paned.set_end_child(Some(&web));
-        web.set_visible(false);
         *tab.web.borrow_mut() = Some(web.clone());
         web
     }
@@ -713,14 +712,14 @@ impl App {
             "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
             "pin" => {
                 if self.docked(tab) {
-                    self.unpin_stage(tab);
+                    self.unpin(tab);
                 } else {
-                    self.show_pane(tab);
+                    self.show_pane(tab, Panel::Stage);
                 }
             }
             "close" => {
                 if self.docked(tab) {
-                    self.unpin_stage(tab);
+                    self.unpin(tab);
                 } else {
                     self.close_popup(tab);
                 }
@@ -882,58 +881,9 @@ impl App {
         tab_js(tab, script);
     }
 
-    pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>) {
-        self.close_popup_now(tab);
-        let web = self.ensure_web(tab);
-        if !tab.record.borrow().pane_open {
-            tab.record.borrow_mut().pane_open = true;
-            self.save_if_changed();
-        }
-        if tab.paned.end_child().as_ref() != Some(web.upcast_ref::<gtk::Widget>()) {
-            if web.parent().is_some() {
-                web.unparent();
-            }
-            tab.paned.set_end_child(Some(&web));
-        }
-        web.set_visible(true);
-        let width = tab.paned.width();
-        let stage = tab.record.borrow().pane_width.unwrap_or(if width > 0 { (width as f64 * 0.42) as i32 } else { 560 });
-        if width > 0 {
-            tab.paned.set_position((width - stage).max(200));
-        } else {
-            tab.paned.set_position(560);
-        }
-        tab.strip.set_visible(false);
-        tab_js(tab, "codey.mode('pinned')");
-    }
-
-    pub(crate) fn unpin_stage(&self, tab: &Rc<Tab>) {
-        if let Some(w) = tab.web.borrow().as_ref() {
-            w.set_visible(false);
-        }
-        tab.record.borrow_mut().pane_open = false;
-        self.save_if_changed();
-        tab.strip.set_visible(true);
-        tab_js(tab, "codey.mode('hidden')");
-        tab.term.grab_focus();
-    }
-
     pub(crate) fn stage_select(self: &Rc<Self>, tab: &Rc<Tab>, id: u64) {
         self.ensure_web(tab);
         tab_js(tab, &format!("codey.select({id})"));
-    }
-
-    pub(crate) fn toggle_stage(self: &Rc<Self>, tab: &Rc<Tab>) {
-        if tab.store.borrow().is_none() {
-            self.load_store(tab);
-        }
-        if self.docked(tab) {
-            self.unpin_stage(tab);
-        } else if tab.popup.borrow().is_some() {
-            self.close_popup(tab);
-        } else {
-            self.open_slide(tab, false, false);
-        }
     }
 }
 

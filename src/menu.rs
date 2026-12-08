@@ -37,6 +37,7 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected { opacity: 1; background-color: #282c34; border-color: alpha(currentColor, 0.22); }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
+.codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
 ";
 
 pub const TAB_WIDTH: i32 = 200;

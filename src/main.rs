@@ -1,6 +1,7 @@
 mod claude;
 mod doctor;
 mod fitbox;
+mod diff;
 mod gapview;
 mod gst;
 mod fixedbox;
@@ -64,7 +65,8 @@ struct Tab {
     missing_retries: Cell<u8>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     overlay: gtk::Overlay,
-    strip: gtk::Box,
+    panel_buttons: Vec<(float::Panel, gtk::Button)>,
+    diff: diff::DiffState,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -94,6 +96,7 @@ struct App {
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
     stage_uri: String,
+    diff_uri: String,
     socket: RefCell<Option<gio::SocketService>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
@@ -344,13 +347,21 @@ impl App {
         paned.set_hexpand(true);
         let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
         strip.add_css_class("codey-panel-strip");
-        let handle = gtk::Button::builder()
-            .icon_name("codey-stage-symbolic")
-            .tooltip_text("Stage (Ctrl+Shift+P)")
-            .build();
-        handle.add_css_class("flat");
-        handle.add_css_class("codey-panel-button");
-        strip.append(&handle);
+        let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL
+            .into_iter()
+            .map(|panel| {
+                let (icon, tip) = match panel {
+                    float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
+                    float::Panel::Diff => ("document-edit-symbolic", "Branch diff (Ctrl+Shift+D)"),
+                };
+                let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
+                button.add_css_class("flat");
+                button.add_css_class("codey-panel-button");
+                button.set_visible(panel == float::Panel::Stage);
+                strip.append(&button);
+                (panel, button)
+            })
+            .collect();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.append(&paned);
         row.append(&strip);
@@ -367,7 +378,8 @@ impl App {
             term: term.clone(),
             paned,
             overlay,
-            strip: strip.clone(),
+            panel_buttons: panel_buttons.clone(),
+            diff: diff::DiffState::default(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -418,12 +430,13 @@ impl App {
                 }),
             );
         }
-        {
+        for (panel, button) in &panel_buttons {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(&tab);
-            handle.connect_clicked(move |_| {
+            let panel = *panel;
+            button.connect_clicked(move |_| {
                 if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                    app.toggle_stage(&tab);
+                    app.toggle_panel(&tab, panel);
                 }
             });
         }
@@ -444,18 +457,20 @@ impl App {
             let weak_tab = Rc::downgrade(&tab);
             tab.paned.connect_position_notify(move |paned| {
                 let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
-                if !app.docked(&tab) || paned.width() <= 0 {
+                let Some(panel) = app.pinned(&tab) else { return };
+                if paned.width() <= 0 {
                     return;
                 }
                 let w = paned.width() - paned.position();
-                if w > 200 && tab.record.borrow().pane_width != Some(w) {
-                    tab.record.borrow_mut().pane_width = Some(w);
+                if w > 200 && tab.record.borrow().panel_widths.get(panel.name()) != Some(&w) {
+                    tab.record.borrow_mut().panel_widths.insert(panel.name().into(), w);
                 }
             });
         }
-        if tab.record.borrow().pane_open {
-            self.show_pane(&tab);
+        if let Some(panel) = self.pinned(&tab) {
+            self.show_pane(&tab, panel);
         }
+        self.diff_refresh(&tab);
         self.spawn(&tab);
 
         let app = Rc::downgrade(self);
@@ -660,7 +675,7 @@ impl App {
         self.try_restart();
     }
 
-    fn apply_hook(&self, tab: &Rc<Tab>, event: &str, data: &serde_json::Value) {
+    fn apply_hook(self: &Rc<Self>, tab: &Rc<Tab>, event: &str, data: &serde_json::Value) {
         if !tab.hooks_seen.get() {
             let marker = format!("tab \"{}\":", tab.uid);
             let before = self.runtime_findings.borrow().len();
@@ -710,6 +725,9 @@ impl App {
         self.save_if_changed();
         if !busy {
             self.deliver_notes(tab);
+        }
+        if matches!(event, "SessionStart" | "Stop" | "StopFailure") {
+            self.diff_refresh(tab);
         }
         self.try_restart();
     }
@@ -797,21 +815,13 @@ impl App {
                     ));
                 }
                 let info = claude::transcript(session_id);
-                let record = TabRecord {
-                    cwd: info
-                        .as_ref()
-                        .and_then(|i| i.cwd.clone())
-                        .unwrap_or_else(state::home_dir),
-                    session_id: Some(session_id.to_string()),
-                    args: self.config.claude_args.clone(),
-                    name: info.and_then(|i| i.title),
-                    media: stage::find_by_session(session_id),
-                    pane_open: false,
-                    quiet: false,
-                    pane_width: None,
-                    pending_note: None,
-                    transcript: None,
-                };
+                let mut record = TabRecord::new(
+                    info.as_ref().and_then(|i| i.cwd.clone()).unwrap_or_else(state::home_dir),
+                    self.config.claude_args.clone(),
+                );
+                record.session_id = Some(session_id.to_string());
+                record.name = info.and_then(|i| i.title);
+                record.media = stage::find_by_session(session_id);
                 self.open_tab(record, true);
             }
         }
@@ -930,6 +940,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
         stage_uri: pane::install_stage_page(),
+        diff_uri: diff::install_page(),
         socket: RefCell::new(None),
         web_session: RefCell::new(None),
         pending_asks: RefCell::new(HashMap::new()),
@@ -955,6 +966,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
     gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
     gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
+    gapp.set_accels_for_action("win.toggle-diff", &["<Ctrl><Shift>d"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
@@ -1206,7 +1218,12 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
     add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
-            app.toggle_stage(&t);
+            app.toggle_panel(&t, float::Panel::Stage);
+        }
+    });
+    add_action(app, &window, "toggle-diff", |app| {
+        if let Some(t) = app.current_tab() {
+            app.toggle_panel(&t, float::Panel::Diff);
         }
     });
     add_action(app, &window, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));

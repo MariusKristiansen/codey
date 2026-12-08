@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -13,12 +14,17 @@ pub struct TabRecord {
     pub name: Option<String>,
     #[serde(default)]
     pub media: Option<String>,
-    #[serde(default)]
-    pub pane_open: bool,
+    #[serde(default, skip_serializing)]
+    pane_open: bool,
     #[serde(default)]
     pub quiet: bool,
+    #[serde(default, skip_serializing)]
+    pane_width: Option<i32>,
+    /// The panel docked next to the terminal ("stage", "diff"), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane_width: Option<i32>,
+    pub pinned: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_widths: BTreeMap<String, i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,6 +32,17 @@ pub struct TabRecord {
 }
 
 impl TabRecord {
+    /// Records saved before panels were generic had `pane_open`/`pane_width`
+    /// for the stage.
+    fn upgrade(&mut self) {
+        if std::mem::take(&mut self.pane_open) && self.pinned.is_none() {
+            self.pinned = Some("stage".into());
+        }
+        if let Some(w) = self.pane_width.take() {
+            self.panel_widths.entry("stage".into()).or_insert(w);
+        }
+    }
+
     pub fn new(cwd: String, args: Vec<String>) -> Self {
         TabRecord {
             cwd,
@@ -36,6 +53,8 @@ impl TabRecord {
             pane_open: false,
             quiet: false,
             pane_width: None,
+            pinned: None,
+            panel_widths: BTreeMap::new(),
             pending_note: None,
             transcript: None,
         }
@@ -116,6 +135,7 @@ pub fn load() -> Saved {
         .unwrap_or_default();
     for tab in &mut saved.tabs {
         tab.args.retain(|a| !a.starts_with("[codey]"));
+        tab.upgrade();
     }
     saved
 }
