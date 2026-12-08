@@ -41,7 +41,7 @@ pub fn install_page() -> String {
         .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
     let path = base.join("codey/diff.html");
     let _ = std::fs::create_dir_all(base.join("codey"));
-    let _ = std::fs::write(&path, include_str!("../assets/diff.html"));
+    let _ = std::fs::write(&path, include_str!("../assets/diff.html").replace("/*PANEL_HEADER*/", include_str!("../assets/panel.css")));
     crate::stage::file_url(&path.to_string_lossy())
 }
 

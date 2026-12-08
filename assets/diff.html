@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
+/*PANEL_HEADER*/
 :root {
   --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
   --accent: #e8875f; --add: #b5bd68; --del: #e06c75; --blue: #81a2be;
@@ -21,12 +22,6 @@
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
 button { font: inherit; }
-.bar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--dim); font-size: 13px; }
-.brand { font: 700 11px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; }
-.ttl { color: var(--fg); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ttl small { color: var(--dim); font-weight: 400; }
-.tb { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 12px; }
-.tb.on { background: var(--accent); border-color: var(--accent); color: #1b1e26; }
 .summary { flex: 0 0 auto; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); display: flex; gap: 12px; flex-wrap: wrap; }
 .summary .add { color: var(--add); } .summary .del { color: var(--del); }
 .summary details { width: 100%; }
@@ -58,13 +53,14 @@ tr.meta td { color: var(--dim); font-style: italic; }
 </style>
 </head>
 <body>
-<div class="bar">
-  <span class="brand" title="What this branch changes against the default branch, including uncommitted and new files">diff</span>
-  <span class="ttl" id="ttl">Loading…</span>
-  <button class="tb" id="refreshBtn" title="Check again now">↻</button>
-  <button class="tb" id="pinBtn" title="Pin the diff next to the terminal">Pin</button>
-  <button class="tb" id="closeBtn" title="Close the diff">✕</button>
-</div>
+<header class="hb">
+  <span class="hb-title" title="What this branch changes against the default branch, including uncommitted and new files">Diff</span>
+  <span class="hb-sub" id="ttl">Loading…</span>
+  <button class="hb-btn icon i-refresh" id="refreshBtn" title="Check again now"></button>
+  <span class="hb-sep"></span>
+  <button class="hb-btn icon i-pin" id="pinBtn" title="Pin the diff next to the terminal"></button>
+  <button class="hb-btn icon i-close" id="closeBtn" title="Close the diff"></button>
+</header>
 <div class="summary" id="summary" hidden></div>
 <div class="files" id="files" hidden></div>
 <div class="diff" id="diff"><div class="empty">Loading…</div></div>
@@ -178,7 +174,6 @@ tr.meta td { color: var(--dim); font-style: italic; }
   window.codey = {
     mode(m) {
       const pinned = m === 'pinned';
-      $('pinBtn').textContent = pinned ? 'Unpin' : 'Pin';
       $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the diff next to the terminal';
       $('pinBtn').classList.toggle('on', pinned);
     },

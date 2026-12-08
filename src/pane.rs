@@ -36,7 +36,7 @@ pub fn install_stage_page() -> String {
         });
     let path = base.join("codey/stage.html");
     let _ = std::fs::create_dir_all(base.join("codey"));
-    let _ = std::fs::write(&path, include_str!("../assets/stage.html"));
+    let _ = std::fs::write(&path, include_str!("../assets/stage.html").replace("/*PANEL_HEADER*/", include_str!("../assets/panel.css")));
     stage::file_url(&path.to_string_lossy())
 }
 
