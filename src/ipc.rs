@@ -75,7 +75,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
-const DEBUG_USAGE: &str = "usage: codey debug js <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
+const DEBUG_USAGE: &str = "usage: codey debug js [--panel files|diff] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
 
 fn usage() -> String {
     "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)".into()
@@ -207,7 +207,10 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         "debug" => {
             let what = args.get(1).map(String::as_str).unwrap_or_default();
             let req = match what {
-                "js" => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
+                "js" => match args.get(2).map(String::as_str) {
+                    Some("--panel") => json!({ "cmd": "debug-js", "panel": args.get(3).ok_or_else(usage)?, "expr": args.get(4).ok_or_else(usage)? }),
+                    _ => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
+                },
                 "errors" => json!({ "cmd": "debug-errors" }),
                 "screen" => json!({ "cmd": "debug-screen" }),
                 "feed" => json!({ "cmd": "debug-feed", "text": args[2..].join(" ") }),

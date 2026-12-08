@@ -1,0 +1,225 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+/*PANEL_HEADER*/
+:root {
+  --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
+  --accent: #e8875f; --add: #b5bd68; --del: #e06c75; --mod: #81a2be; --sel: #2a303c; --field: #282c34;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f6f6f7; --chrome: #e8e8eb; --fg: #1b1e26; --dim: #5e6470; --line: #d4d6dc;
+    --accent: #c4552f; --add: #3d7a14; --del: #b4232f; --mod: #2a64a8; --sel: #dfe3ea; --field: #fff;
+    color-scheme: light;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+.body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(170px, 32%) 1fr; }
+@media (max-width: 620px) { .body { grid-template-columns: 1fr; grid-template-rows: 40% 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--line); } }
+.side { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); }
+.filter { flex: 0 0 auto; margin: 6px; padding: 5px 8px; font: 13px system-ui, sans-serif; background: var(--field); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; outline: none; }
+.filter:focus { border-color: var(--accent); }
+.tree { flex: 1 1 auto; overflow: auto; padding-bottom: 8px; font: 13px/1.65 system-ui, "Cantarell", sans-serif; }
+.row { display: flex; align-items: center; gap: 4px; padding-right: 8px; cursor: pointer; white-space: nowrap; user-select: none; }
+.row:hover { background: var(--chrome); }
+.row.on { background: var(--sel); }
+.row .tw { width: 14px; flex: 0 0 14px; text-align: center; color: var(--dim); font-size: 10px; }
+.row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row.dir .nm { font-weight: 600; }
+.row .st { font: 700 11px ui-monospace, monospace; }
+.st.A { color: var(--add); } .st.M, .st.R { color: var(--mod); } .st.D { color: var(--del); } .st.dot { color: var(--mod); }
+.row .sub { color: var(--dim); font-size: 11.5px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
+.note { color: var(--dim); font-size: 12px; padding: 6px 10px; }
+.view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.vhead { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--chrome); border-bottom: 1px solid var(--line); font: 600 12.5px/1.4 ui-monospace, monospace; }
+.vhead .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.vhead .p span { direction: ltr; unicode-bidi: plaintext; }
+.vhead small { color: var(--dim); font-weight: 400; }
+.vhead button { font: 12px system-ui, sans-serif; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; cursor: pointer; }
+.vbody { flex: 1 1 auto; overflow: auto; min-height: 0; }
+.code { display: flex; font: 12.5px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; min-width: max-content; }
+.code pre { margin: 0; padding: 6px 0; }
+.code .ln { color: var(--dim); text-align: right; padding: 6px 8px 6px 10px; user-select: none; opacity: .7; border-right: 1px solid var(--line); }
+.code .tx { padding: 6px 12px; tab-size: 4; }
+.img { min-height: 100%; display: grid; place-items: center; padding: 12px; background: repeating-conic-gradient(rgba(128,128,128,.14) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.img img { max-width: 100%; max-height: calc(100vh - 140px); }
+iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+.empty { color: var(--dim); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="hb">
+  <span class="hb-title" title="The folders this session works in">Files</span>
+  <select class="hb-pick" id="rootPick" hidden title="Folders this session works in, most recently edited first"></select>
+  <span class="hb-sub" id="ttl"></span>
+  <button class="hb-btn icon i-refresh" id="refreshBtn" title="List the files again"></button>
+  <span class="hb-sep"></span>
+  <button class="hb-btn icon i-pin" id="pinBtn" title="Pin the files next to the terminal"></button>
+  <button class="hb-btn icon i-close" id="closeBtn" title="Close the files"></button>
+</header>
+<div class="body">
+  <div class="side">
+    <input class="filter" id="filter" placeholder="Filter files…" autocomplete="off" spellcheck="false">
+    <div class="tree" id="tree"><div class="note">Loading…</div></div>
+  </div>
+  <div class="view" id="view"><div class="empty">Pick a file to preview it.</div></div>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, lastPreview = null;
+
+  function build(files, status) {
+    const top = { dirs: new Map(), files: [], changed: false };
+    for (const p of files) {
+      const parts = p.split('/');
+      let node = top;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [], changed: false });
+        node = node.dirs.get(parts[i]);
+        if (status[p]) node.changed = true;
+      }
+      node.files.push({ name: parts[parts.length - 1], path: p, st: status[p] || '' });
+    }
+    return top;
+  }
+
+  function fileRow(f, depth, sub) {
+    const row = el('div', 'row' + (f.path === current ? ' on' : ''));
+    row.style.paddingLeft = `${6 + depth * 14}px`;
+    row.append(el('span', 'tw', ''));
+    const nm = el('span', 'nm', f.name); nm.title = f.path;
+    row.append(nm);
+    if (sub) row.append(el('span', 'sub', sub));
+    if (f.st) row.append(el('span', 'st ' + f.st, f.st));
+    row.addEventListener('click', () => select(f.path));
+    return row;
+  }
+
+  function renderNode(node, prefix, depth, out) {
+    const dirs = [...node.dirs.keys()].sort((a, b) => a.localeCompare(b));
+    for (const name of dirs) {
+      const path = prefix + name, d = node.dirs.get(name), isOpen = open.has(path);
+      const row = el('div', 'row dir');
+      row.style.paddingLeft = `${6 + depth * 14}px`;
+      row.append(el('span', 'tw', isOpen ? '▾' : '▸'), el('span', 'nm', name));
+      if (d.changed) row.append(el('span', 'st dot', '●'));
+      row.addEventListener('click', () => { isOpen ? open.delete(path) : open.add(path); renderTree(); });
+      out.append(row);
+      if (isOpen) renderNode(d, path + '/', depth + 1, out);
+    }
+    for (const f of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) out.append(fileRow(f, depth));
+  }
+
+  function renderTree() {
+    const box = $('tree'), scroll = box.scrollTop;
+    box.replaceChildren();
+    if (!data || data.error) { box.append(el('div', 'note', data ? data.error : 'Loading…')); return; }
+    const q = $('filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (q.length) {
+      const hits = data.files.filter(p => { const l = p.toLowerCase(); return q.every(t => l.includes(t)); });
+      for (const p of hits.slice(0, 400)) {
+        const i = p.lastIndexOf('/');
+        box.append(fileRow({ name: p.slice(i + 1), path: p, st: data.status[p] || '' }, 0, i > 0 ? p.slice(0, i) : ''));
+      }
+      if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
+      if (hits.length > 400) box.append(el('div', 'note', `${hits.length - 400} more…`));
+    } else {
+      renderNode(tree, '', 0, box);
+      if (data.truncated) box.append(el('div', 'note', 'Stopped listing at 20,000 files.'));
+    }
+    box.scrollTop = scroll;
+  }
+
+  function select(path) {
+    current = path;
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/'));
+    renderTree();
+    post({ type: 'open', root, path });
+  }
+
+  function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+
+  function themedDoc(html) {
+    return `<!doctype html><meta charset=utf-8><style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>${html}`;
+  }
+
+  function renderPreview(p) {
+    const view = $('view');
+    const same = lastPreview && lastPreview.path === p.path;
+    const scroll = same ? view.querySelector('.vbody')?.scrollTop ?? 0 : 0;
+    lastPreview = p;
+    view.replaceChildren();
+    const head = el('div', 'vhead');
+    const name = el('span', 'p'); name.append(el('span', '', p.path)); name.title = `${root}/${p.path}`;
+    head.append(name);
+    if (p.size !== undefined) head.append(el('small', '', size(p.size)));
+    if (p.kind === 'markdown') {
+      const b = el('button', '', rendered ? 'Source' : 'Rendered');
+      b.addEventListener('click', () => { rendered = !rendered; renderPreview(p); });
+      head.append(b);
+    }
+    view.append(head);
+    const body = el('div', 'vbody');
+    view.append(body);
+    if (p.kind === 'image') {
+      const box = el('div', 'img'); const img = el('img'); img.src = p.url; box.append(img); body.append(box);
+    } else if (p.kind === 'markdown' && rendered) {
+      const f = el('iframe'); f.setAttribute('sandbox', ''); f.srcdoc = themedDoc(p.html); body.append(f);
+    } else if (p.kind === 'text' || p.kind === 'markdown') {
+      const lines = p.text.endsWith('\n') ? p.text.slice(0, -1).split('\n') : p.text.split('\n');
+      const code = el('div', 'code');
+      code.append(el('pre', 'ln', lines.map((_, i) => i + 1).join('\n')), el('pre', 'tx', lines.join('\n')));
+      body.append(code);
+    } else {
+      body.append(el('div', 'empty', p.text));
+    }
+    body.scrollTop = scroll;
+  }
+
+  $('filter').addEventListener('input', renderTree);
+  $('filter').addEventListener('keydown', e => {
+    if (e.key === 'Escape') { $('filter').value = ''; renderTree(); }
+    if (e.key === 'Enter') { const first = $('tree').querySelector('.row:not(.dir)'); if (first) first.click(); }
+  });
+  $('rootPick').addEventListener('change', e => post({ type: 'root', root: e.target.value }));
+  $('refreshBtn').addEventListener('click', () => post({ type: 'refresh' }));
+  $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
+  $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
+
+  window.codey = {
+    mode(m) {
+      const pinned = m === 'pinned';
+      $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the files next to the terminal';
+      $('pinBtn').classList.toggle('on', pinned);
+    },
+    tree(d) {
+      const pick = $('rootPick');
+      const roots = d.roots || [];
+      pick.hidden = roots.length < 2;
+      pick.replaceChildren(...roots.map(r => { const o = el('option', '', r.name); o.value = r.root; o.title = r.root; return o; }));
+      if (d.root) pick.value = d.root;
+      $('ttl').textContent = pick.hidden ? (d.root || '') : '';
+      $('ttl').title = d.root || '';
+      if (d.root !== root) { open = new Set(); current = null; lastPreview = null; $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); }
+      root = d.root || null;
+      data = d;
+      tree = d.error ? null : build(d.files, d.status);
+      renderTree();
+      if (current && data.files && data.files.includes(current)) post({ type: 'open', root, path: current });
+    },
+    preview(p) { if (p.path === current) renderPreview(p); },
+  };
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

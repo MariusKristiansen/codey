@@ -6,9 +6,8 @@
 //! git runs off the UI thread, with optional locks off so it never contends
 //! with Claude's own git commands for the index.
 
-use crate::float::Panel;
+use crate::float::{Panel, PanelPage};
 use crate::{App, Tab};
-use gtk::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -16,22 +15,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
-use webkit::prelude::*;
 
 const MAX_PATCH: usize = 4 << 20;
 const MAX_UNTRACKED_FILE: u64 = 512 << 10;
 const MAX_UNTRACKED_FILES: usize = 200;
 const POLL: Duration = Duration::from_secs(3);
 
-pub struct DiffView {
-    pub web: webkit::WebView,
-    ready: Cell<bool>,
-    queue: RefCell<Vec<String>>,
-}
-
 #[derive(Default)]
 pub struct DiffState {
-    pub view: RefCell<Option<Rc<DiffView>>>,
+    pub page: RefCell<Option<Rc<PanelPage>>>,
     signature: RefCell<Option<String>>,
     running: Cell<bool>,
     again: Cell<bool>,
@@ -41,13 +33,7 @@ pub struct DiffState {
 }
 
 pub fn install_page() -> String {
-    let base = std::env::var("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
-    let path = base.join("codey/diff.html");
-    let _ = std::fs::create_dir_all(base.join("codey"));
-    let _ = std::fs::write(&path, include_str!("../assets/diff.html").replace("/*PANEL_HEADER*/", include_str!("../assets/panel.css")));
-    crate::stage::file_url(&path.to_string_lossy())
+    crate::float::install_page("diff.html", include_str!("../assets/diff.html"))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -299,6 +285,30 @@ struct Found {
     scanned: Option<Vec<String>>,
 }
 
+/// The repositories a tab works in: those Claude edited in, most recent
+/// first, then the tab folder's own.
+pub(crate) fn known_repos(cwd: &str, edited: &[String]) -> Vec<String> {
+    let mut repos: Vec<String> = edited.to_vec();
+    if let Some(root) = root_of(Path::new(cwd)) {
+        repos.push(root);
+    }
+    let mut seen = Vec::new();
+    repos.retain(|r| {
+        let keep = Path::new(r).is_dir() && !seen.contains(r);
+        seen.push(r.clone());
+        keep
+    });
+    repos
+}
+
+pub(crate) fn git_status(root: &Path) -> String {
+    git_any(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+}
+
+pub(crate) fn tracked_files(root: &Path) -> Option<String> {
+    git(root, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+}
+
 struct Query {
     cwd: String,
     edited: Vec<String>,
@@ -310,15 +320,8 @@ struct Query {
 
 fn find(q: Query) -> Found {
     let scanned = q.transcript.as_deref().map(transcript_repos);
-    let mut repos: Vec<String> = q.edited.iter().chain(scanned.iter().flatten()).cloned().collect();
-    if let Some(root) = root_of(Path::new(&q.cwd)) {
-        repos.push(root);
-    }
-    let mut seen = Vec::new();
-    repos.retain(|r| Path::new(r).is_dir() && !seen.contains(r) && {
-        seen.push(r.clone());
-        true
-    });
+    let edited: Vec<String> = q.edited.iter().chain(scanned.iter().flatten()).cloned().collect();
+    let repos = known_repos(&q.cwd, &edited);
     let selected = q.chosen.filter(|c| repos.contains(c)).or_else(|| repos.first().cloned());
     let Some(selected) = selected else {
         let data = q.want.then(|| json!({ "error": "no git repository: the session's folder isn't in one, and Claude hasn't edited files in one yet" }));
@@ -338,60 +341,27 @@ fn find(q: Query) -> Found {
 
 impl App {
     pub(crate) fn ensure_diff(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
-        if let Some(v) = tab.diff.view.borrow().as_ref() {
-            return v.web.clone();
+        if let Some(p) = tab.diff.page.borrow().as_ref() {
+            return p.web.clone();
         }
-        let ucm = webkit::UserContentManager::new();
-        ucm.register_script_message_handler("codey", None);
-        let weak_app = Rc::downgrade(self);
-        let weak_tab = Rc::downgrade(tab);
-        ucm.connect_script_message_received(Some("codey"), move |_, value| {
-            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
-            let msg: Value = serde_json::from_str(&value.to_str()).unwrap_or_default();
-            app.on_diff_message(&tab, &msg);
-        });
-        let settings = webkit::Settings::new();
-        settings.set_allow_file_access_from_file_urls(false);
-        settings.set_allow_universal_access_from_file_urls(false);
-        settings.set_enable_developer_extras(true);
-        settings.set_default_charset("utf-8");
-        let web = webkit::WebView::builder()
-            .user_content_manager(&ucm)
-            .settings(&settings)
-            .network_session(&self.offline_session())
-            .build();
-        web.set_hexpand(true);
-        web.set_vexpand(true);
-        web.load_uri(&self.diff_uri);
-        *tab.diff.view.borrow_mut() =
-            Some(Rc::new(DiffView { web: web.clone(), ready: Cell::new(false), queue: RefCell::new(Vec::new()) }));
+        let page = self.new_panel_page(tab, &self.diff_uri, |app, tab, msg| app.on_diff_message(tab, msg));
+        let web = page.web.clone();
+        tab.diff.page.replace(Some(page));
         web
     }
 
     fn on_diff_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
-        match msg["type"].as_str().unwrap_or_default() {
+        let kind = msg["type"].as_str().unwrap_or_default();
+        if self.panel_chrome(tab, Panel::Diff, kind) {
+            return;
+        }
+        match kind {
             "ready" => {
-                let Some(view) = tab.diff.view.borrow().clone() else { return };
-                view.ready.set(true);
-                for script in view.queue.take() {
-                    run(&view, &script);
+                if let Some(page) = tab.diff.page.borrow().clone() {
+                    page.set_ready();
                 }
                 tab.diff.signature.replace(None);
                 self.diff_refresh(tab);
-            }
-            "pin" => {
-                if self.pinned(tab) == Some(Panel::Diff) {
-                    self.unpin(tab);
-                } else {
-                    self.show_pane(tab, Panel::Diff);
-                }
-            }
-            "close" => {
-                if self.pinned(tab) == Some(Panel::Diff) {
-                    self.unpin(tab);
-                } else {
-                    self.close_popup(tab);
-                }
             }
             "repo" => {
                 tab.diff.chosen.replace(msg["root"].as_str().map(str::to_string));
@@ -408,7 +378,7 @@ impl App {
     }
 
     fn diff_visible(&self, tab: &Tab) -> bool {
-        self.pinned(tab) == Some(Panel::Diff) || tab.popup.borrow().as_ref().is_some_and(|p| p.panel() == Panel::Diff)
+        self.panel_visible(tab, Panel::Diff)
     }
 
     /// Checks whether the panel applies (showing its strip button) and, when
@@ -426,7 +396,7 @@ impl App {
             chosen: tab.diff.chosen.borrow().clone(),
             transcript: record.transcript.filter(|_| scan),
             last: tab.diff.signature.borrow().clone(),
-            want: self.diff_visible(tab) && tab.diff.view.borrow().is_some(),
+            want: self.diff_visible(tab) && tab.diff.page.borrow().is_some(),
         };
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
@@ -475,6 +445,7 @@ impl App {
             if moved {
                 app.save_if_changed();
                 app.diff_refresh(&tab);
+                app.files_refresh(&tab);
             }
         });
     }
@@ -502,15 +473,8 @@ impl App {
     }
 }
 
-fn run(view: &DiffView, script: &str) {
-    view.web.evaluate_javascript(script, None, None, None::<&gio::Cancellable>, |_| {});
-}
-
 pub(crate) fn diff_js(tab: &Tab, script: &str) {
-    let Some(view) = tab.diff.view.borrow().clone() else { return };
-    if view.ready.get() {
-        run(&view, script);
-    } else {
-        view.queue.borrow_mut().push(script.to_string());
+    if let Some(page) = tab.diff.page.borrow().clone() {
+        page.js(script);
     }
 }

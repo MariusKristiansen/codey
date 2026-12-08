@@ -2,6 +2,7 @@ mod claude;
 mod doctor;
 mod fitbox;
 mod diff;
+mod files;
 mod gapview;
 mod gst;
 mod fixedbox;
@@ -67,6 +68,7 @@ struct Tab {
     overlay: gtk::Overlay,
     panel_buttons: Vec<(float::Panel, gtk::Button)>,
     diff: diff::DiffState,
+    files: files::FilesState,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -97,6 +99,7 @@ struct App {
     font_scale: Cell<f64>,
     stage_uri: String,
     diff_uri: String,
+    files_uri: String,
     socket: RefCell<Option<gio::SocketService>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
@@ -359,12 +362,13 @@ impl App {
             .map(|panel| {
                 let (icon, tip) = match panel {
                     float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
-                    float::Panel::Diff => ("document-edit-symbolic", "Branch diff (Ctrl+Shift+D)"),
+                    float::Panel::Files => ("folder-symbolic", "Files (Ctrl+Shift+E)"),
+                    float::Panel::Diff => ("document-edit-symbolic", "Diff (Ctrl+Shift+D)"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
                 button.add_css_class("codey-panel-button");
-                button.set_visible(panel == float::Panel::Stage);
+                button.set_visible(panel != float::Panel::Diff);
                 strip.append(&button);
                 (panel, button)
             })
@@ -387,6 +391,7 @@ impl App {
             overlay,
             panel_buttons: panel_buttons.clone(),
             diff: diff::DiffState::default(),
+            files: files::FilesState::default(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -739,6 +744,7 @@ impl App {
         }
         if matches!(event, "SessionStart" | "Stop" | "StopFailure") {
             self.diff_refresh(tab);
+            self.files_refresh(tab);
         }
         self.try_restart();
     }
@@ -952,6 +958,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         font_scale: Cell::new(1.0),
         stage_uri: pane::install_stage_page(),
         diff_uri: diff::install_page(),
+        files_uri: files::install_page(),
         socket: RefCell::new(None),
         web_session: RefCell::new(None),
         pending_asks: RefCell::new(HashMap::new()),
@@ -978,6 +985,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
     gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
     gapp.set_accels_for_action("win.toggle-diff", &["<Ctrl><Shift>d"]);
+    gapp.set_accels_for_action("win.toggle-files", &["<Ctrl><Shift>e"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
@@ -1230,6 +1238,11 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Stage);
+        }
+    });
+    add_action(app, &window, "toggle-files", |app| {
+        if let Some(t) = app.current_tab() {
+            app.toggle_panel(&t, float::Panel::Files);
         }
     });
     add_action(app, &window, "toggle-diff", |app| {

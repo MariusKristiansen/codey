@@ -29,15 +29,7 @@ pub fn open_sandbox() {
 }
 
 pub fn install_stage_page() -> String {
-    let base = std::env::var("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state")
-        });
-    let path = base.join("codey/stage.html");
-    let _ = std::fs::create_dir_all(base.join("codey"));
-    let _ = std::fs::write(&path, include_str!("../assets/stage.html").replace("/*PANEL_HEADER*/", include_str!("../assets/panel.css")));
-    stage::file_url(&path.to_string_lossy())
+    crate::float::install_page("stage.html", include_str!("../assets/stage.html"))
 }
 
 fn user_name() -> String {
@@ -249,7 +241,10 @@ impl App {
                 None
             }
             "debug-js" => {
-                let web = self.ensure_web(&tab);
+                let web = match req["panel"].as_str().and_then(Panel::from_name) {
+                    Some(p) => self.panel_widget(&tab, p).downcast::<webkit::WebView>().expect("panels are web views"),
+                    None => self.ensure_web(&tab),
+                };
                 let conn = conn.clone();
                 let expr = req["expr"].as_str().unwrap_or_default().to_string();
                 web.evaluate_javascript(&format!("JSON.stringify((() => {{ try {{ return {expr}; }} catch (e) {{ return 'error: ' + e; }} }})())"), None, None, None::<&gio::Cancellable>, move |res| {

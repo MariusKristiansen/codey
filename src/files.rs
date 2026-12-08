@@ -1,0 +1,226 @@
+//! The files panel: a folder explorer over the repositories the tab works in
+//! (the diff panel's list) or, outside any repository, the tab's folder, with
+//! a preview of the selected file. In a repository it lists what git does
+//! (tracked and untracked, not ignored); elsewhere a bounded walk that skips
+//! hidden and build folders.
+
+use crate::float::{Panel, PanelPage};
+use crate::{App, Tab};
+use gtk::{gio, glib};
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+const MAX_WALK: usize = 20_000;
+const MAX_TEXT: u64 = 2 << 20;
+const MAX_IMAGE: u64 = 15 << 20;
+const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache__"];
+
+#[derive(Default)]
+pub struct FilesState {
+    pub page: RefCell<Option<Rc<PanelPage>>>,
+    chosen: RefCell<Option<String>>,
+    running: Cell<bool>,
+    again: Cell<bool>,
+}
+
+pub fn install_page() -> String {
+    crate::float::install_page("files.html", include_str!("../assets/files.html"))
+}
+
+fn walk(root: &Path) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = rel.join(&name);
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    if !SKIP_DIRS.contains(&name.as_str()) {
+                        stack.push(path);
+                    }
+                }
+                Ok(_) => {
+                    out.push(path.to_string_lossy().into_owned());
+                    if out.len() >= MAX_WALK {
+                        return (out, true);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    (out, false)
+}
+
+/// The roots to pick from, and the chosen root's files with git status codes.
+fn tree(cwd: &str, edited: &[String], chosen: Option<String>) -> Value {
+    let mut roots = crate::diff::known_repos(cwd, edited);
+    let in_repo = roots.iter().any(|r| Path::new(cwd).starts_with(r));
+    if !in_repo && Path::new(cwd).is_dir() {
+        roots.push(cwd.to_string());
+    }
+    let Some(root) = chosen.filter(|c| roots.contains(c)).or_else(|| roots.first().cloned()) else {
+        return json!({ "error": "the tab's folder is gone" });
+    };
+    let dir = Path::new(&root);
+    let (files, truncated, status) = match crate::diff::tracked_files(dir) {
+        Some(list) => {
+            let files: Vec<String> = list.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect();
+            let mut status = serde_json::Map::new();
+            for entry in crate::diff::git_status(dir).split('\0').filter(|e| e.len() > 3) {
+                let code = entry[..2].trim();
+                let code = if code == "??" { "A" } else { &code[..1] };
+                status.insert(entry[3..].to_string(), code.into());
+            }
+            (files, false, status)
+        }
+        None => {
+            let (files, truncated) = walk(dir);
+            (files, truncated, serde_json::Map::new())
+        }
+    };
+    let name = |r: &str| Path::new(r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| r.to_string());
+    json!({
+        "roots": roots.iter().map(|r| json!({ "root": r, "name": name(r) })).collect::<Vec<_>>(),
+        "root": root,
+        "name": name(&root),
+        "files": files,
+        "status": status,
+        "truncated": truncated,
+    })
+}
+
+fn mime(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        _ => return None,
+    })
+}
+
+fn preview(root: &str, rel: &str) -> Value {
+    let path = Path::new(root).join(rel);
+    if !path.starts_with(root) || rel.split('/').any(|c| c == "..") {
+        return json!({ "path": rel, "kind": "error", "text": "outside the folder" });
+    }
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if let Some(mime) = mime(&ext) {
+        if size > MAX_IMAGE {
+            return json!({ "path": rel, "kind": "binary", "size": size, "text": "image too large to preview" });
+        }
+        return match std::fs::read(&path) {
+            Ok(bytes) => json!({ "path": rel, "kind": "image", "size": size, "url": format!("data:{mime};base64,{}", glib::base64_encode(&bytes)) }),
+            Err(e) => json!({ "path": rel, "kind": "error", "text": e.to_string() }),
+        };
+    }
+    if size > MAX_TEXT {
+        return json!({ "path": rel, "kind": "binary", "size": size, "text": "too large to preview" });
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => return json!({ "path": rel, "kind": "error", "text": e.to_string() }),
+    };
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return json!({ "path": rel, "kind": "binary", "size": size, "text": "binary file" });
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if matches!(ext.as_str(), "md" | "markdown") {
+        let mut html = String::new();
+        pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(&text, pulldown_cmark::Options::all()));
+        return json!({ "path": rel, "kind": "markdown", "size": size, "text": text, "html": html });
+    }
+    json!({ "path": rel, "kind": "text", "size": size, "text": text })
+}
+
+impl App {
+    pub(crate) fn ensure_files(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
+        if let Some(p) = tab.files.page.borrow().as_ref() {
+            return p.web.clone();
+        }
+        let page = self.new_panel_page(tab, &self.files_uri, |app, tab, msg| app.on_files_message(tab, msg));
+        let web = page.web.clone();
+        tab.files.page.replace(Some(page));
+        web
+    }
+
+    fn on_files_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
+        let kind = msg["type"].as_str().unwrap_or_default();
+        if self.panel_chrome(tab, Panel::Files, kind) {
+            return;
+        }
+        match kind {
+            "ready" => {
+                if let Some(page) = tab.files.page.borrow().clone() {
+                    page.set_ready();
+                }
+                self.files_refresh(tab);
+            }
+            "root" => {
+                tab.files.chosen.replace(msg["root"].as_str().map(str::to_string));
+                self.files_refresh(tab);
+            }
+            "refresh" => self.files_refresh(tab),
+            "open" => {
+                let (Some(root), Some(rel)) = (msg["root"].as_str(), msg["path"].as_str()) else { return };
+                let (root, rel) = (root.to_string(), rel.to_string());
+                let weak_tab = Rc::downgrade(tab);
+                glib::spawn_future_local(async move {
+                    let Ok(data) = gio::spawn_blocking(move || preview(&root, &rel)).await else { return };
+                    if let Some(tab) = weak_tab.upgrade() {
+                        files_js(&tab, &format!("codey.preview({data})"));
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Re-lists the chosen root while the panel is open.
+    pub(crate) fn files_refresh(self: &Rc<Self>, tab: &Rc<Tab>) {
+        if !self.panel_visible(tab, Panel::Files) || tab.files.page.borrow().is_none() {
+            return;
+        }
+        if tab.files.running.replace(true) {
+            tab.files.again.set(true);
+            return;
+        }
+        let (cwd, edited) = {
+            let r = tab.record.borrow();
+            (r.cwd.clone(), r.repos.clone())
+        };
+        let chosen = tab.files.chosen.borrow().clone();
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        glib::spawn_future_local(async move {
+            let data = gio::spawn_blocking(move || tree(&cwd, &edited, chosen)).await;
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            tab.files.running.set(false);
+            if let Ok(data) = data {
+                files_js(&tab, &format!("codey.tree({data})"));
+            }
+            if tab.files.again.replace(false) {
+                app.files_refresh(&tab);
+            }
+        });
+    }
+}
+
+pub(crate) fn files_js(tab: &Tab, script: &str) {
+    if let Some(page) = tab.files.page.borrow().clone() {
+        page.js(script);
+    }
+}

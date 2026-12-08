@@ -4,6 +4,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use webkit::prelude::*;
@@ -16,15 +17,17 @@ const TOAST_WIDTH: i32 = 360;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Stage,
+    Files,
     Diff,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 2] = [Panel::Stage, Panel::Diff];
+    pub const ALL: [Panel; 3] = [Panel::Stage, Panel::Files, Panel::Diff];
 
     pub fn name(self) -> &'static str {
         match self {
             Panel::Stage => "stage",
+            Panel::Files => "files",
             Panel::Diff => "diff",
         }
     }
@@ -34,9 +37,49 @@ impl Panel {
     }
 }
 
+/// A panel's page: a web view on an installed HTML file that posts JSON
+/// messages to codey, with scripts queued until it says it is ready.
+pub struct PanelPage {
+    pub web: webkit::WebView,
+    ready: Cell<bool>,
+    queue: RefCell<Vec<String>>,
+}
+
+impl PanelPage {
+    pub fn js(&self, script: &str) {
+        if self.ready.get() {
+            self.web.evaluate_javascript(script, None, None, None::<&gio::Cancellable>, |_| {});
+        } else {
+            self.queue.borrow_mut().push(script.to_string());
+        }
+    }
+
+    pub fn set_ready(&self) {
+        self.ready.set(true);
+        for script in self.queue.take() {
+            self.js(&script);
+        }
+    }
+}
+
+/// Writes a panel page to the state directory, with the shared header style,
+/// and returns its URL.
+pub fn install_page(file: &str, html: &str) -> String {
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"));
+    let path = base.join("codey").join(file);
+    let _ = std::fs::create_dir_all(base.join("codey"));
+    let _ = std::fs::write(&path, html.replace("/*PANEL_HEADER*/", include_str!("../assets/panel.css")));
+    stage::file_url(&path.to_string_lossy())
+}
+
+pub type OnMessage = fn(&Rc<App>, &Rc<Tab>, &Value);
+
 pub(crate) fn panel_mode(tab: &Tab, panel: Panel, mode: &str) {
     match panel {
         Panel::Stage => crate::pane::stage_mode(tab, mode),
+        Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
         Panel::Diff => crate::diff::diff_js(tab, &format!("codey.mode('{mode}')")),
     }
 }
@@ -91,13 +134,60 @@ fn toast_js(tab: &Tab, script: &str) {
     }
 }
 
-impl Popup {
-    pub fn panel(&self) -> Panel {
-        self.panel
-    }
-}
 
 impl App {
+    pub(crate) fn new_panel_page(self: &Rc<Self>, tab: &Rc<Tab>, uri: &str, on_message: OnMessage) -> Rc<PanelPage> {
+        let ucm = webkit::UserContentManager::new();
+        ucm.register_script_message_handler("codey", None);
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        ucm.connect_script_message_received(Some("codey"), move |_, value| {
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            let msg: Value = serde_json::from_str(&value.to_str()).unwrap_or_default();
+            on_message(&app, &tab, &msg);
+        });
+        let settings = webkit::Settings::new();
+        settings.set_allow_file_access_from_file_urls(false);
+        settings.set_allow_universal_access_from_file_urls(false);
+        settings.set_enable_developer_extras(true);
+        settings.set_default_charset("utf-8");
+        let web = webkit::WebView::builder()
+            .user_content_manager(&ucm)
+            .settings(&settings)
+            .network_session(&self.offline_session())
+            .build();
+        web.set_hexpand(true);
+        web.set_vexpand(true);
+        web.load_uri(uri);
+        Rc::new(PanelPage { web, ready: Cell::new(false), queue: RefCell::new(Vec::new()) })
+    }
+
+    /// The pin and close buttons every panel page has.
+    pub(crate) fn panel_chrome(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, kind: &str) -> bool {
+        match kind {
+            "pin" => {
+                if self.pinned(tab) == Some(panel) {
+                    self.unpin(tab);
+                } else {
+                    self.show_pane(tab, panel);
+                }
+            }
+            "close" => {
+                if self.pinned(tab) == Some(panel) {
+                    self.unpin(tab);
+                } else {
+                    self.close_popup(tab);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn panel_visible(&self, tab: &Tab, panel: Panel) -> bool {
+        self.pinned(tab) == Some(panel) || tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel)
+    }
+
     fn finish_close(self: &Rc<Self>, tab: &Rc<Tab>) {
         let Some(p) = tab.popup.borrow_mut().take() else { return };
         while let Some(child) = p.frame.first_child() {
@@ -117,8 +207,10 @@ impl App {
 
     fn panel_showing(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, mode: &str) {
         panel_mode(tab, panel, mode);
-        if panel == Panel::Diff {
-            self.diff_shown(tab, true);
+        match panel {
+            Panel::Diff => self.diff_shown(tab, true),
+            Panel::Files => self.files_refresh(tab),
+            Panel::Stage => {}
         }
         self.sync_strip(tab);
     }
@@ -132,9 +224,10 @@ impl App {
         self.pinned(tab) == Some(Panel::Stage)
     }
 
-    fn panel_widget(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) -> gtk::Widget {
+    pub(crate) fn panel_widget(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) -> gtk::Widget {
         match panel {
             Panel::Stage => self.ensure_web(tab).upcast(),
+            Panel::Files => self.ensure_files(tab).upcast(),
             Panel::Diff => self.ensure_diff(tab).upcast(),
         }
     }
