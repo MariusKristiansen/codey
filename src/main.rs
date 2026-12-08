@@ -987,6 +987,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
     app.start_socket();
+    app.register_file_scheme();
     watch_for_shutdown(&app);
 
     let saved = state::load();

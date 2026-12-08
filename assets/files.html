@@ -318,8 +318,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
 
   function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
 
-  function themedDoc(html) {
-    return `<!doctype html><meta charset=utf-8><style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>${html}`;
+  function themedDoc(html, base) {
+    const href = base ? `<base href="${base.replace(/"/g, '&quot;')}">` : '';
+    return `<!doctype html><meta charset=utf-8>${href}<style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>${html}`;
   }
 
   function showView(fresh) {
@@ -434,7 +435,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       return;
     }
     if (p.kind === 'markdown' && rendered) {
-      const fr = el('iframe'); fr.setAttribute('sandbox', ''); fr.srcdoc = themedDoc(p.html); body.append(fr);
+      const fr = el('iframe'); fr.setAttribute('sandbox', ''); fr.srcdoc = themedDoc(p.html, p.base); body.append(fr);
       return;
     }
     if (p.kind !== 'text' && p.kind !== 'markdown') { body.append(el('div', 'empty', p.text)); return; }

@@ -6,6 +6,7 @@
 
 use crate::float::{Panel, PanelPage};
 use crate::{App, Tab};
+use gtk::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -14,7 +15,10 @@ use std::rc::Rc;
 
 const MAX_WALK: usize = 20_000;
 const MAX_TEXT: u64 = 2 << 20;
-const MAX_IMAGE: u64 = 15 << 20;
+/// Read-only access, for the panel's pages, to the files in the folders the
+/// tabs list: rendered Markdown resolves its relative links through it, as
+/// GitHub resolves them against the repository.
+pub const SCHEME: &str = "codey-file";
 const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache__"];
 
 #[derive(Default)]
@@ -22,6 +26,7 @@ pub struct FilesState {
     pub page: RefCell<Option<Rc<PanelPage>>>,
     pub chosen: RefCell<Option<String>>,
     extra: RefCell<Vec<String>>,
+    roots: RefCell<Vec<PathBuf>>,
     pub shown: RefCell<Option<String>>,
     changes: Cell<bool>,
     running: Cell<bool>,
@@ -119,6 +124,45 @@ fn mime(ext: &str) -> Option<&'static str> {
     })
 }
 
+fn scheme_uri(path: &Path, dir: bool) -> String {
+    let uri = glib::filename_to_uri(path, None).map(|u| u.to_string()).unwrap_or_default();
+    let uri = format!("{SCHEME}{}", uri.strip_prefix("file").unwrap_or(&uri));
+    if dir && !uri.ends_with('/') { format!("{uri}/") } else { uri }
+}
+
+fn not_found(req: &webkit::URISchemeRequest) {
+    req.finish_error(&mut glib::Error::new(gio::IOErrorEnum::NotFound, "not in a folder codey lists"));
+}
+
+impl App {
+    pub(crate) fn register_file_scheme(self: &Rc<Self>) {
+        let Some(context) = webkit::WebContext::default() else { return };
+        let weak = Rc::downgrade(self);
+        context.register_uri_scheme(SCHEME, move |req| {
+            let Some(app) = weak.upgrade() else { return not_found(req) };
+            let Some(uri) = req.uri() else { return not_found(req) };
+            let file_uri = format!("file{}", uri.strip_prefix(SCHEME).unwrap_or(&uri));
+            let Ok((path, _)) = glib::filename_from_uri(file_uri.split(['?', '#']).next().unwrap_or_default()) else {
+                return not_found(req);
+            };
+            let Ok(path) = path.canonicalize() else { return not_found(req) };
+            let allowed = app.tabs.borrow().iter().any(|t| t.files.roots.borrow().iter().any(|r| path.starts_with(r)));
+            let Some(size) = std::fs::metadata(&path).ok().filter(|m| allowed && m.is_file()).map(|m| m.len()) else {
+                return not_found(req);
+            };
+            let file = gio::File::for_path(&path);
+            match file.read(None::<&gio::Cancellable>) {
+                Ok(stream) => {
+                    let (guess, _) = gio::content_type_guess(Some(&path), None);
+                    let mime = gio::content_type_get_mime_type(&guess);
+                    req.finish(&stream, size as i64, mime.as_deref());
+                }
+                Err(mut e) => req.finish_error(&mut e),
+            }
+        });
+    }
+}
+
 fn preview(root: &str, rel: &str) -> Value {
     let path = Path::new(root).join(rel);
     if !path.starts_with(root) || rel.split('/').any(|c| c == "..") {
@@ -126,14 +170,8 @@ fn preview(root: &str, rel: &str) -> Value {
     }
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    if let Some(mime) = mime(&ext) {
-        if size > MAX_IMAGE {
-            return json!({ "path": rel, "kind": "binary", "size": size, "text": "image too large to preview" });
-        }
-        return match std::fs::read(&path) {
-            Ok(bytes) => json!({ "path": rel, "kind": "image", "size": size, "url": format!("data:{mime};base64,{}", glib::base64_encode(&bytes)) }),
-            Err(e) => json!({ "path": rel, "kind": "error", "text": e.to_string() }),
-        };
+    if mime(&ext).is_some() {
+        return json!({ "path": rel, "kind": "image", "size": size, "url": scheme_uri(&path, false) });
     }
     if size > MAX_TEXT {
         return json!({ "path": rel, "kind": "binary", "size": size, "text": "too large to preview" });
@@ -154,7 +192,8 @@ fn preview(root: &str, rel: &str) -> Value {
     if matches!(ext.as_str(), "md" | "markdown") {
         let mut html = String::new();
         pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(&text, pulldown_cmark::Options::all()));
-        return json!({ "path": rel, "kind": "markdown", "size": size, "lines": lines, "text": text, "lang": lang, "code": code, "html": html });
+        let base = scheme_uri(path.parent().unwrap_or(Path::new(root)), true);
+        return json!({ "path": rel, "kind": "markdown", "size": size, "lines": lines, "text": text, "lang": lang, "code": code, "html": html, "base": base });
     }
     json!({ "path": rel, "kind": "text", "size": size, "lines": lines, "text": text, "lang": lang, "code": code })
 }
@@ -283,6 +322,12 @@ impl App {
             tab.files.running.set(false);
             if let Ok(data) = data {
                 let root = data["root"].as_str().map(str::to_string);
+                *tab.files.roots.borrow_mut() = data["roots"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["root"].as_str().and_then(|r| Path::new(r).canonicalize().ok()))
+                    .collect();
                 files_js(&tab, &format!("codey.tree({data})"));
                 if *tab.files.shown.borrow() != root {
                     tab.files.shown.replace(root);
