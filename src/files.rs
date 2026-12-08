@@ -7,6 +7,7 @@
 use crate::float::{Panel, PanelPage};
 use crate::{App, Tab};
 use gtk::prelude::*;
+use webkit::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -254,8 +255,48 @@ impl App {
         }
         let page = self.new_panel_page(tab, &self.files_uri, |app, tab, msg| app.on_files_message(tab, msg));
         let web = page.web.clone();
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        web.connect_decide_policy(move |web, decision, kind| {
+            if kind != webkit::PolicyDecisionType::NavigationAction {
+                return false;
+            }
+            let Some(uri) = decision
+                .downcast_ref::<webkit::NavigationPolicyDecision>()
+                .and_then(|d| d.navigation_action())
+                .and_then(|a| a.request())
+                .and_then(|r| r.uri())
+            else {
+                return false;
+            };
+            if uri.starts_with("file:") || uri.starts_with("about:") {
+                return false;
+            }
+            decision.ignore();
+            if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                app.files_follow(&tab, web, &uri);
+            }
+            true
+        });
         tab.files.page.replace(Some(page));
         web
+    }
+
+    /// A link clicked in rendered Markdown: a file in the tab's folders opens
+    /// in the panel, a web link in the browser.
+    fn files_follow(self: &Rc<Self>, tab: &Rc<Tab>, web: &webkit::WebView, uri: &str) {
+        if uri.starts_with("http://") || uri.starts_with("https://") || uri.starts_with("mailto:") {
+            let window = web.root().and_downcast::<gtk::Window>();
+            gtk::UriLauncher::new(uri).launch(window.as_ref(), None::<&gio::Cancellable>, |_| {});
+            return;
+        }
+        let Some(rest) = uri.strip_prefix(SCHEME) else { return };
+        let file_uri = format!("file{}", rest.split(['?', '#']).next().unwrap_or_default());
+        let Ok((path, _)) = glib::filename_from_uri(&file_uri) else { return };
+        let Ok(path) = path.canonicalize() else { return };
+        if tab.files.roots.borrow().iter().any(|r| path.starts_with(r)) {
+            let _ = self.files_open(tab, &path, None);
+        }
     }
 
     fn on_files_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
