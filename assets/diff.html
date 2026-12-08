@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <style>
 /*PANEL_HEADER*/
+/*HIGHLIGHT*/
 :root {
   --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
   --accent: #e8875f; --add: #b5bd68; --del: #e06c75; --blue: #81a2be;
@@ -83,10 +84,12 @@ tr.meta td { color: var(--dim); font-style: italic; }
     try { return JSON.parse(p); } catch { return p.slice(1, -1); }
   }
 
-  function parse(patch) {
+  function parse(patch, hl) {
     const out = [];
     let f = null;
-    for (const line of patch.split('\n')) {
+    const lines = patch.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i], h = hl[i] ?? null;
       if (line.startsWith('diff --git ')) {
         f = { path: '', old: '', status: 'M', add: 0, del: 0, lines: [], binary: false };
         const m = line.match(/^diff --git (?:"?a\/)(.*?)"? (?:"?b\/)(.*?)"?$/);
@@ -107,9 +110,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
       }
       if (line.startsWith('@@')) { f.lines.push(['h', line]); continue; }
       const c = line[0];
-      if (c === '+') { f.add++; f.lines.push(['+', line.slice(1)]); }
-      else if (c === '-') { f.del++; f.lines.push(['-', line.slice(1)]); }
-      else if (c === ' ') f.lines.push([' ', line.slice(1)]);
+      if (c === '+') { f.add++; f.lines.push(['+', line.slice(1), h]); }
+      else if (c === '-') { f.del++; f.lines.push(['-', line.slice(1), h]); }
+      else if (c === ' ') f.lines.push([' ', line.slice(1), h]);
       else if (c === '\\') f.lines.push(['m', line.slice(2)]);
     }
     for (const f of out) if (f.path.startsWith('/dev/null')) f.path = f.old;
@@ -146,7 +149,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (!f.lines.length) { box.append(el('div', 'note', f.status === 'R' ? 'Renamed without changes.' : 'No textual changes.')); return; }
     const table = el('table');
     let o = 0, n = 0;
-    for (const [k, text] of f.lines) {
+    for (const [k, text, h] of f.lines) {
       const tr = el('tr');
       if (k === 'h') {
         const m = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
@@ -159,7 +162,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
         const td = el('td', '', text); td.colSpan = 3; tr.append(td);
       } else {
         tr.className = k === '+' ? 'add' : k === '-' ? 'del' : '';
-        tr.append(el('td', 'ln', k === '+' ? '' : String(o)), el('td', 'ln', k === '-' ? '' : String(n)), el('td', 'code', text || ' '));
+        const code = el('td', 'code');
+        if (h) code.innerHTML = h; else code.textContent = text || ' ';
+        tr.append(el('td', 'ln', k === '+' ? '' : String(o)), el('td', 'ln', k === '-' ? '' : String(n)), code);
         if (k !== '+') o++;
         if (k !== '-') n++;
       }
@@ -200,7 +205,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       const scroll = $('diff').scrollTop;
       const commitsOpen = !!summary.querySelector('details')?.open;
       const keep = current;
-      files = parse(d.patch);
+      files = parse(d.patch, d.hl || []);
       mode = d.mode;
       current = files.some(f => f.path === keep) ? keep : (files[0]?.path ?? null);
       const where = picked ? '' : `${d.repo}: `;

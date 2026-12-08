@@ -33,7 +33,7 @@ pub struct DiffState {
 }
 
 pub fn install_page() -> String {
-    crate::float::install_page("diff.html", include_str!("../assets/diff.html"))
+    crate::float::install_page("diff.html", &include_str!("../assets/diff.html").replace("/*HIGHLIGHT*/", &crate::highlight::css()))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -269,6 +269,7 @@ fn compute(repo: &Repo) -> Value {
         "base": against,
         "why": why,
         "commits": commits,
+        "hl": crate::highlight::patch(&patch),
         "patch": patch,
         "truncated": truncated,
         "skipped": skipped,

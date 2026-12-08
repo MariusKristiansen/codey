@@ -5,13 +5,14 @@
 use std::path::Path;
 use std::sync::OnceLock;
 use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::{BasicScopeStackOp, ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 use two_face::theme::EmbeddedThemeName;
 
 const STYLE: ClassStyle = ClassStyle::SpacedPrefixed { prefix: "hl-" };
 const MAX_BYTES: usize = 1 << 20;
 const MAX_LINE: usize = 4000;
+const MAX_PATCH: usize = 2 << 20;
 
 fn syntaxes() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
@@ -64,15 +65,139 @@ pub fn highlight(path: &Path, text: &str) -> Option<(String, String)> {
     if text.len() > MAX_BYTES || text.lines().any(|l| l.len() > MAX_LINE) {
         return None;
     }
-    let syntax = find(path, text.lines().next().unwrap_or_default())?;
-    if syntax.name == "Plain Text" {
-        return None;
-    }
+    let syntax = grammar(path, text.lines().next().unwrap_or_default())?;
     let mut html = ClassedHTMLGenerator::new_with_class_style(syntax, syntaxes(), STYLE);
     for line in LinesWithEndings::from(text) {
         html.parse_html_for_line_which_includes_newline(line).ok()?;
     }
     Some((syntax.name.clone(), html.finalize()))
+}
+
+fn grammar(path: &Path, first_line: &str) -> Option<&'static SyntaxReference> {
+    find(path, first_line).filter(|s| s.name != "Plain Text")
+}
+
+/// One side of a diff: lines highlighted one at a time, each a self-contained
+/// HTML fragment (the spans open at its start are reopened, and closed at its end).
+struct Side {
+    syntax: &'static SyntaxReference,
+    state: ParseState,
+    stack: ScopeStack,
+}
+
+fn open(html: &mut String, scope: Scope) {
+    html.push_str("<span class=\"");
+    for (i, atom) in scope.build_string().split('.').enumerate() {
+        if i > 0 {
+            html.push(' ');
+        }
+        html.push_str("hl-");
+        html.push_str(atom);
+    }
+    html.push_str("\">");
+}
+
+fn escape(html: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            c => html.push(c),
+        }
+    }
+}
+
+impl Side {
+    fn new(syntax: &'static SyntaxReference) -> Self {
+        Side { syntax, state: ParseState::new(syntax), stack: ScopeStack::new() }
+    }
+
+    fn reset(&mut self) {
+        *self = Side::new(self.syntax);
+    }
+
+    fn line(&mut self, text: &str) -> Option<String> {
+        let line = format!("{text}\n");
+        let ops = self.state.parse_line(&line, syntaxes()).ok()?;
+        let mut html = String::new();
+        for scope in self.stack.as_slice() {
+            open(&mut html, *scope);
+        }
+        let mut cur = 0;
+        for (i, op) in ops {
+            let (a, b) = (cur.min(text.len()), i.min(text.len()));
+            if b > a {
+                escape(&mut html, &text[a..b]);
+            }
+            cur = i;
+            self.stack
+                .apply_with_hook(&op, |basic, _| match basic {
+                    BasicScopeStackOp::Push(scope) => open(&mut html, scope),
+                    BasicScopeStackOp::Pop => html.push_str("</span>"),
+                })
+                .ok()?;
+        }
+        escape(&mut html, &text[cur.min(text.len())..]);
+        for _ in self.stack.as_slice() {
+            html.push_str("</span>");
+        }
+        Some(html)
+    }
+}
+
+/// Highlighted HTML for each line of a unified diff (`patch.split('\n')`),
+/// None for headers and lines without a grammar. Removed lines are parsed as
+/// the old file, added and context lines as the new one; every hunk starts
+/// from a fresh state, since what precedes it is unknown.
+pub fn patch(patch: &str) -> Vec<Option<String>> {
+    if patch.len() > MAX_PATCH {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut path = String::new();
+    let mut sides: Option<(Side, Side)> = None;
+    let mut looked = false;
+    let mut in_hunk = false;
+    for line in patch.split('\n') {
+        let mut html = None;
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            in_hunk = false;
+            looked = false;
+            sides = None;
+            path = rest.rsplit(" b/").next().unwrap_or_default().trim_matches('"').to_string();
+        } else if !in_hunk && line.starts_with("+++ ") {
+            if &line[4..] != "/dev/null" {
+                path = line[4..].trim_matches('"').trim_start_matches("b/").to_string();
+            }
+        } else if line.starts_with("@@") {
+            in_hunk = true;
+            if !looked {
+                looked = true;
+                sides = grammar(Path::new(&path), "").map(|s| (Side::new(s), Side::new(s)));
+            }
+            if let Some((old, new)) = &mut sides {
+                old.reset();
+                new.reset();
+            }
+        } else if in_hunk
+            && line.len() <= MAX_LINE
+            && let Some((old, new)) = &mut sides
+        {
+            match line.as_bytes().first() {
+                Some(b' ') => {
+                    old.line(&line[1..]);
+                    html = new.line(&line[1..]);
+                }
+                Some(b'-') => html = old.line(&line[1..]),
+                Some(b'+') => html = new.line(&line[1..]),
+                _ => {}
+            }
+        }
+        out.push(html);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -96,6 +221,20 @@ mod tests {
             assert_eq!(find(Path::new(file), "").map(|s| s.name.as_str()), Some(lang), "{file}");
         }
         assert_eq!(find(Path::new("run"), "#!/usr/bin/env bash").map(|s| s.name.as_str()), Some("Bourne Again Shell (bash)"));
+    }
+
+    #[test]
+    fn diff_lines_are_self_contained() {
+        let p = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,2 @@\n let a = \"<b>\n-  x\";\n+  y\";\n";
+        let hl = patch(p);
+        assert_eq!(hl.len(), p.split('\n').count());
+        assert!(hl[..4].iter().all(Option::is_none));
+        for h in hl[4..7].iter() {
+            let h = h.as_deref().unwrap();
+            assert_eq!(h.matches("<span").count(), h.matches("</span>").count(), "{h}");
+        }
+        assert!(hl[4].as_deref().unwrap().contains("&lt;b&gt;"));
+        assert!(hl[6].as_deref().unwrap().contains("hl-string"));
     }
 
     #[test]
