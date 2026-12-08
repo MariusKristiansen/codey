@@ -25,6 +25,9 @@ pub struct TabRecord {
     pub pinned: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_widths: BTreeMap<String, i32>,
+    /// Repositories Claude edited files in, most recent first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,6 +58,7 @@ impl TabRecord {
             pane_width: None,
             pinned: None,
             panel_widths: BTreeMap::new(),
+            repos: Vec::new(),
             pending_note: None,
             transcript: None,
         }

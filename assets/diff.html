@@ -55,6 +55,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
 <body>
 <header class="hb">
   <span class="hb-title" title="What this branch changes against the default branch, including uncommitted and new files">Diff</span>
+  <select class="hb-pick" id="repoPick" hidden title="Repositories this session works in, most recently edited first"></select>
   <span class="hb-sub" id="ttl">Loading…</span>
   <button class="hb-btn icon i-refresh" id="refreshBtn" title="Check again now"></button>
   <span class="hb-sep"></span>
@@ -68,7 +69,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
 (() => {
   const $ = id => document.getElementById(id);
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
-  let files = [], current = null;
+  let files = [], current = null, mode = 'branch';
 
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -137,7 +138,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     const box = $('diff');
     const f = files.find(x => x.path === current);
     box.replaceChildren();
-    if (!f) { box.append(el('div', 'empty', files.length ? 'Pick a file.' : 'No changes against the default branch.')); return; }
+    if (!f) { box.append(el('div', 'empty', files.length ? 'Pick a file.' : mode === 'uncommitted' ? 'No uncommitted changes.' : 'No changes on this branch yet.')); return; }
     const head = el('div', 'fhead', f.path);
     if (f.status === 'R') head.append(el('small', '', `  ← ${f.old}`));
     box.append(head);
@@ -167,6 +168,15 @@ tr.meta td { color: var(--dim); font-style: italic; }
     box.append(table);
   }
 
+  $('repoPick').addEventListener('change', e => post({ type: 'repo', root: e.target.value }));
+  function renderPicker(d) {
+    const pick = $('repoPick');
+    const repos = d.repos || [];
+    pick.hidden = repos.length < 2;
+    pick.replaceChildren(...repos.map(r => { const o = el('option', '', r.name); o.value = r.root; o.title = r.root; return o; }));
+    if (d.selected) pick.value = d.selected;
+    return !pick.hidden;
+  }
   $('refreshBtn').addEventListener('click', () => post({ type: 'refresh' }));
   $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
   $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
@@ -179,8 +189,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
     },
     render(d) {
       const summary = $('summary');
+      const picked = renderPicker(d);
       if (d.error) {
-        $('ttl').textContent = 'No branch diff';
+        $('ttl').textContent = 'Nothing to compare';
         summary.hidden = true; files = []; current = null;
         renderFiles();
         $('diff').replaceChildren(el('div', 'empty', `Nothing to compare: ${d.error}.`));
@@ -190,15 +201,19 @@ tr.meta td { color: var(--dim); font-style: italic; }
       const commitsOpen = !!summary.querySelector('details')?.open;
       const keep = current;
       files = parse(d.patch);
+      mode = d.mode;
       current = files.some(f => f.path === keep) ? keep : (files[0]?.path ?? null);
-      $('ttl').replaceChildren(document.createTextNode(`${d.repo}: ${d.branch} `), el('small', '', `vs ${d.base}`));
+      const where = picked ? '' : `${d.repo}: `;
+      if (mode === 'uncommitted') $('ttl').replaceChildren(document.createTextNode(`${where}${d.branch} `), el('small', '', 'uncommitted'));
+      else $('ttl').replaceChildren(document.createTextNode(`${where}${d.branch} `), el('small', '', `vs ${d.base}`));
       const add = files.reduce((s, f) => s + f.add, 0), del = files.reduce((s, f) => s + f.del, 0);
       summary.replaceChildren();
       summary.hidden = false;
       summary.append(el('span', '', `${files.length} file${files.length === 1 ? '' : 's'}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
       if (d.truncated) summary.append(el('span', '', 'diff cut at 4 MB'));
       if (d.skipped) summary.append(el('span', '', `${d.skipped} new file${d.skipped === 1 ? '' : 's'} not shown (large or many)`));
-      if (d.commits.length) {
+      if (mode === 'uncommitted') summary.append(el('span', '', `uncommitted changes against HEAD (${d.why})`));
+      else if (d.commits.length) {
         const det = el('details');
         det.open = commitsOpen;
         det.append(el('summary', '', `${d.commits.length} commit${d.commits.length === 1 ? '' : 's'} on the branch`));

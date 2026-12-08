@@ -1,5 +1,8 @@
-//! The diff panel: what the tab's branch changes against the default branch,
-//! from the point where it left it, including uncommitted and untracked files.
+//! The diff panel: what a branch changes against the branch it was branched
+//! from, since the point where it left it, including uncommitted and untracked files; on the
+//! default branch, the uncommitted changes. The repositories are the tab's
+//! folder and every one Claude edited a file in (from `PostToolUse` hooks, or
+//! the transcript for a tab that predates them), most recently edited first.
 //! git runs off the UI thread, with optional locks off so it never contends
 //! with Claude's own git commands for the index.
 
@@ -33,6 +36,8 @@ pub struct DiffState {
     running: Cell<bool>,
     again: Cell<bool>,
     poll: RefCell<Option<glib::SourceId>>,
+    chosen: RefCell<Option<String>>,
+    scanned: Cell<bool>,
 }
 
 pub fn install_page() -> String {
@@ -69,19 +74,72 @@ fn git_any(dir: &Path, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// The repository, branch and default branch of `cwd`, when it is a branch
-/// other than the default one.
+/// Claude Code tools that edit a file; their `file_path` (or `notebook_path`)
+/// tells which repository a session works in.
+pub const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+const MAX_REPOS: usize = 20;
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn edited_path(input: &Value) -> Option<&str> {
+    input.get("file_path").or_else(|| input.get("notebook_path")).and_then(Value::as_str)
+}
+
+fn root_of(dir: &Path) -> Option<String> {
+    let dir = dir.ancestors().find(|d| d.is_dir())?;
+    git(dir, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Repositories a session's transcript edited files in, most recent first.
+fn transcript_repos(transcript: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for line in text.lines().rev().filter(|l| l.contains("\"tool_use\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(items) = v["message"]["content"].as_array() else { continue };
+        for item in items.iter().rev() {
+            if item["type"] != "tool_use" || !EDIT_TOOLS.contains(&item["name"].as_str().unwrap_or_default()) {
+                continue;
+            }
+            if let Some(dir) = edited_path(&item["input"]).and_then(|p| Path::new(p).parent())
+                && !dirs.iter().any(|d| d == dir)
+            {
+                dirs.push(dir.to_path_buf());
+            }
+        }
+    }
+    let mut roots: Vec<String> = Vec::new();
+    for dir in dirs {
+        if let Some(root) = root_of(&dir)
+            && !roots.contains(&root)
+        {
+            roots.push(root);
+            if roots.len() == MAX_REPOS {
+                break;
+            }
+        }
+    }
+    roots
+}
+
+/// How a repository is compared: a branch against where it left the branch it
+/// was branched from, or (on the default branch, detached, or without one) the
+/// uncommitted changes against HEAD.
+enum Mode {
+    Branch { parent: String },
+    Uncommitted { why: String },
+}
+
 struct Repo {
     root: PathBuf,
     branch: String,
-    default: String,
+    mode: Mode,
 }
 
-fn repo(cwd: &str) -> Result<Repo, String> {
-    let root = git(Path::new(cwd), &["rev-parse", "--show-toplevel"]).ok_or("not a git repository")?;
-    let root = PathBuf::from(root.trim());
-    let branch = git(&root, &["symbolic-ref", "--short", "-q", "HEAD"]).ok_or("detached HEAD")?;
-    let branch = branch.trim().to_string();
+fn repo(root: &str) -> Repo {
+    let root = PathBuf::from(root);
+    let Some(branch) = git(&root, &["symbolic-ref", "--short", "-q", "HEAD"]).map(|b| b.trim().to_string()) else {
+        return Repo { root, branch: "detached HEAD".into(), mode: Mode::Uncommitted { why: "detached HEAD".into() } };
+    };
     let default = git(&root, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -90,21 +148,89 @@ fn repo(cwd: &str) -> Result<Repo, String> {
                 .into_iter()
                 .find(|r| git(&root, &["rev-parse", "--verify", "-q", r]).is_some())
                 .map(str::to_string)
-        })
-        .ok_or("no default branch (origin/HEAD, main or master)")?;
-    let short = default.strip_prefix("origin/").unwrap_or(&default);
-    if branch == short {
-        return Err(format!("on the default branch ({branch})"));
-    }
-    Ok(Repo { root, branch, default })
+        });
+    let mode = match default {
+        None => Mode::Uncommitted { why: "no default branch".into() },
+        Some(d) if d.strip_prefix("origin/").unwrap_or(&d) == branch => {
+            Mode::Uncommitted { why: format!("on the default branch, {branch}") }
+        }
+        Some(default) => Mode::Branch { parent: parent_branch(&root, &branch, &default) },
+    };
+    Repo { root, branch, mode }
 }
 
-/// Changes when the branch's diff may have changed: HEAD, the status, and the
-/// size and time of every changed file.
+static PARENTS: std::sync::Mutex<Option<std::collections::HashMap<(PathBuf, String), String>>> = std::sync::Mutex::new(None);
+
+pub fn forget_parents() {
+    if let Ok(mut p) = PARENTS.lock() {
+        *p = None;
+    }
+}
+
+/// The branch `branch` was branched from. git doesn't record it, so: the
+/// reflog's "Created from X" when X is a named ref that still exists, else the
+/// branch whose fork point is fewest commits back on `branch`'s history
+/// (skipping branches built on top of it and its own upstream; ties go to
+/// `default`, then to local branches).
+fn parent_branch(root: &Path, branch: &str, default: &str) -> String {
+    let key = (root.to_path_buf(), branch.to_string());
+    if let Some(p) = PARENTS.lock().ok().and_then(|p| p.as_ref().and_then(|m| m.get(&key).cloned())) {
+        return p;
+    }
+    let found = created_from(root, branch).or_else(|| nearest_branch(root, branch, default)).unwrap_or_else(|| default.to_string());
+    if let Ok(mut p) = PARENTS.lock() {
+        p.get_or_insert_with(Default::default).insert(key, found.clone());
+    }
+    found
+}
+
+fn created_from(root: &Path, branch: &str) -> Option<String> {
+    let log = git(root, &["reflog", "show", "--format=%gs", &format!("refs/heads/{branch}"), "--"])?;
+    let from = log.lines().last()?.strip_prefix("branch: Created from ")?.trim();
+    let from = from.strip_prefix("refs/heads/").or_else(|| from.strip_prefix("refs/remotes/")).unwrap_or(from);
+    (from != "HEAD" && !from.is_empty() && from != branch && git(root, &["rev-parse", "--verify", "-q", from]).is_some())
+        .then(|| from.to_string())
+}
+
+fn nearest_branch(root: &Path, branch: &str, default: &str) -> Option<String> {
+    let head = git(root, &["rev-parse", "HEAD"])?.trim().to_string();
+    let line: Vec<String> = git_any(root, &["rev-list", "--first-parent", "--max-count=20000", "HEAD"]).lines().map(str::to_string).collect();
+    let upstream = git(root, &["rev-parse", "--abbrev-ref", &format!("{branch}@{{upstream}}")]).map(|s| s.trim().to_string());
+    let own_remote = format!("origin/{branch}");
+    let refs = git_any(root, &["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(refname)", "refs/heads", "refs/remotes"]);
+    let mut best: Option<(usize, bool, bool, String)> = None;
+    for r in refs.lines() {
+        let mut f = r.split('\t');
+        let (Some(name), Some(tip), Some(full)) = (f.next(), f.next(), f.next()) else { continue };
+        if name == branch || Some(name) == upstream.as_deref() || name == own_remote || full.ends_with("/HEAD") {
+            continue;
+        }
+        let Some(base) = git(root, &["merge-base", "HEAD", tip]).map(|s| s.trim().to_string()) else { continue };
+        if base == head && tip != head {
+            continue;
+        }
+        let distance = match line.iter().position(|c| *c == base) {
+            Some(i) => i,
+            None => git(root, &["rev-list", "--count", &format!("{base}..HEAD")]).and_then(|n| n.trim().parse().ok()).unwrap_or(usize::MAX),
+        };
+        let rank = (distance, name != default && name != default.strip_prefix("origin/").unwrap_or(default), full.starts_with("refs/remotes/"), name.to_string());
+        if best.as_ref().is_none_or(|b| rank < *b) {
+            best = Some(rank);
+        }
+    }
+    best.map(|b| b.3)
+}
+
+/// Changes when the diff may have changed: HEAD, the default branch, the
+/// status, and the size and time of every changed file.
 fn signature(repo: &Repo) -> String {
-    let head = git_any(&repo.root, &["rev-parse", "HEAD", &repo.default]);
+    let refs: Vec<&str> = match &repo.mode {
+        Mode::Branch { parent } => vec!["rev-parse", "HEAD", parent],
+        Mode::Uncommitted { .. } => vec!["rev-parse", "HEAD"],
+    };
+    let head = git_any(&repo.root, &refs);
     let status = git_any(&repo.root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-    let mut sig = format!("{head}\0{status}");
+    let mut sig = format!("{}\0{head}\0{status}", repo.branch);
     for entry in status.split('\0').filter(|e| e.len() > 3) {
         let path = repo.root.join(&entry[3..]);
         if let Ok(m) = std::fs::metadata(&path) {
@@ -116,14 +242,22 @@ fn signature(repo: &Repo) -> String {
 }
 
 fn compute(repo: &Repo) -> Value {
-    let base = git(&repo.root, &["merge-base", "HEAD", &repo.default]).map(|s| s.trim().to_string());
-    let Some(base) = base else {
-        return json!({ "error": format!("{} has no common history with {}", repo.branch, repo.default) });
+    let (base, commits, against, why) = match &repo.mode {
+        Mode::Branch { parent } => {
+            let Some(base) = git(&repo.root, &["merge-base", "HEAD", parent]).map(|s| s.trim().to_string()) else {
+                return json!({ "error": format!("{} has no common history with {parent}", repo.branch) });
+            };
+            let commits: Vec<String> = git_any(&repo.root, &["log", "--format=%h %s", &format!("{base}..HEAD")])
+                .lines()
+                .map(str::to_string)
+                .collect();
+            (base, commits, parent.clone(), None)
+        }
+        Mode::Uncommitted { why } => {
+            let base = if git(&repo.root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some() { "HEAD" } else { EMPTY_TREE };
+            (base.to_string(), Vec::new(), "HEAD".to_string(), Some(why.clone()))
+        }
     };
-    let commits: Vec<String> = git_any(&repo.root, &["log", "--format=%h %s", &format!("{base}..HEAD")])
-        .lines()
-        .map(str::to_string)
-        .collect();
     let mut patch = git_any(&repo.root, &["diff", "--no-color", "--no-ext-diff", "-M", &base]);
     let untracked = git_any(&repo.root, &["ls-files", "--others", "--exclude-standard", "-z"]);
     let mut skipped = 0;
@@ -144,9 +278,10 @@ fn compute(repo: &Repo) -> Value {
         patch.truncate(cut);
     }
     json!({
-        "repo": repo.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         "branch": repo.branch,
-        "base": repo.default,
+        "mode": if why.is_some() { "uncommitted" } else { "branch" },
+        "base": against,
+        "why": why,
         "commits": commits,
         "patch": patch,
         "truncated": truncated,
@@ -154,23 +289,51 @@ fn compute(repo: &Repo) -> Value {
     })
 }
 
-/// What a refresh found: whether the panel applies, and the data to show when
-/// the diff changed.
+/// What a refresh found: the repositories to pick from, and the data to show
+/// when the diff changed. `scanned` is the transcript's repositories, read
+/// once for a tab that has none recorded yet.
 struct Found {
-    applies: bool,
+    repos: Vec<String>,
     signature: Option<String>,
     data: Option<Value>,
+    scanned: Option<Vec<String>>,
 }
 
-fn find(cwd: &str, last: Option<String>, want_data: bool) -> Found {
-    match repo(cwd) {
-        Err(why) => Found { applies: false, signature: None, data: want_data.then(|| json!({ "error": why })) },
-        Ok(repo) => {
-            let sig = signature(&repo);
-            let data = (want_data && last.as_deref() != Some(sig.as_str())).then(|| compute(&repo));
-            Found { applies: true, signature: Some(sig), data }
-        }
+struct Query {
+    cwd: String,
+    edited: Vec<String>,
+    chosen: Option<String>,
+    transcript: Option<String>,
+    last: Option<String>,
+    want: bool,
+}
+
+fn find(q: Query) -> Found {
+    let scanned = q.transcript.as_deref().map(transcript_repos);
+    let mut repos: Vec<String> = q.edited.iter().chain(scanned.iter().flatten()).cloned().collect();
+    if let Some(root) = root_of(Path::new(&q.cwd)) {
+        repos.push(root);
     }
+    let mut seen = Vec::new();
+    repos.retain(|r| Path::new(r).is_dir() && !seen.contains(r) && {
+        seen.push(r.clone());
+        true
+    });
+    let selected = q.chosen.filter(|c| repos.contains(c)).or_else(|| repos.first().cloned());
+    let Some(selected) = selected else {
+        let data = q.want.then(|| json!({ "error": "no git repository: the session's folder isn't in one, and Claude hasn't edited files in one yet" }));
+        return Found { repos, signature: None, data, scanned };
+    };
+    let repo = repo(&selected);
+    let sig = format!("{selected}\0{}\0{}", repos.join("\0"), signature(&repo));
+    let data = (q.want && q.last.as_deref() != Some(sig.as_str())).then(|| {
+        let mut d = compute(&repo);
+        d["repo"] = Path::new(&selected).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+        d["selected"] = selected.clone().into();
+        d["repos"] = repos.iter().map(|r| json!({ "root": r, "name": Path::new(r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() })).collect();
+        d
+    });
+    Found { repos, signature: Some(sig), data, scanned }
 }
 
 impl App {
@@ -230,7 +393,13 @@ impl App {
                     self.close_popup(tab);
                 }
             }
+            "repo" => {
+                tab.diff.chosen.replace(msg["root"].as_str().map(str::to_string));
+                tab.diff.signature.replace(None);
+                self.diff_refresh(tab);
+            }
             "refresh" => {
+                forget_parents();
                 tab.diff.signature.replace(None);
                 self.diff_refresh(tab);
             }
@@ -249,23 +418,62 @@ impl App {
             tab.diff.again.set(true);
             return;
         }
-        let cwd = tab.record.borrow().cwd.clone();
-        let last = tab.diff.signature.borrow().clone();
-        let want = self.diff_visible(tab) && tab.diff.view.borrow().is_some();
+        let record = tab.record.borrow().clone();
+        let scan = !tab.diff.scanned.replace(true) && record.repos.is_empty();
+        let query = Query {
+            cwd: record.cwd,
+            edited: record.repos,
+            chosen: tab.diff.chosen.borrow().clone(),
+            transcript: record.transcript.filter(|_| scan),
+            last: tab.diff.signature.borrow().clone(),
+            want: self.diff_visible(tab) && tab.diff.view.borrow().is_some(),
+        };
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         glib::spawn_future_local(async move {
-            let found = gio::spawn_blocking(move || find(&cwd, last, want)).await;
+            let found = gio::spawn_blocking(move || find(query)).await;
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             tab.diff.running.set(false);
             if let Ok(found) = found {
-                app.panel_button_visible(&tab, Panel::Diff, found.applies || app.diff_visible(&tab));
+                if let Some(scanned) = found.scanned.filter(|s| !s.is_empty())
+                    && tab.record.borrow().repos.is_empty()
+                {
+                    tab.record.borrow_mut().repos = scanned;
+                    app.save_if_changed();
+                }
+                app.panel_button_visible(&tab, Panel::Diff, !found.repos.is_empty() || app.diff_visible(&tab));
                 if let Some(data) = found.data {
                     tab.diff.signature.replace(found.signature);
                     diff_js(&tab, &format!("codey.render({data})"));
                 }
             }
             if tab.diff.again.replace(false) {
+                app.diff_refresh(&tab);
+            }
+        });
+    }
+
+    /// A `PostToolUse` hook for an edit tool: the edited file's repository
+    /// moves to the front of the tab's list.
+    pub(crate) fn diff_edited(self: &Rc<Self>, tab: &Rc<Tab>, data: &Value) {
+        let Some(dir) = edited_path(&data["tool_input"]).and_then(|p| Path::new(p).parent()).map(Path::to_path_buf) else {
+            return;
+        };
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        glib::spawn_future_local(async move {
+            let Ok(Some(root)) = gio::spawn_blocking(move || root_of(&dir)).await else { return };
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            let moved = {
+                let mut r = tab.record.borrow_mut();
+                let changed = r.repos.first() != Some(&root);
+                r.repos.retain(|x| *x != root);
+                r.repos.insert(0, root);
+                r.repos.truncate(MAX_REPOS);
+                changed
+            };
+            if moved {
+                app.save_if_changed();
                 app.diff_refresh(&tab);
             }
         });

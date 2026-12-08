@@ -232,10 +232,17 @@ impl App {
         } } });
         cmd.push("--mcp-config".into());
         cmd.push(mcp.to_string());
-        let hook = |event: &str| serde_json::json!([{ "hooks": [{ "type": "command", "command": format!("{} hook {event}", quote(&exe)), "timeout": 5 }] }]);
+        let hook = |event: &str| {
+            let mut h = serde_json::json!({ "hooks": [{ "type": "command", "command": format!("{} hook {event}", quote(&exe)), "timeout": 5 }] });
+            if event == "PostToolUse" {
+                h["matcher"] = diff::EDIT_TOOLS.join("|").into();
+            }
+            serde_json::json!([h])
+        };
         let hooks: serde_json::Map<String, serde_json::Value> = [
             "SessionStart",
             "UserPromptSubmit",
+            "PostToolUse",
             "Stop",
             "StopFailure",
             "Notification",
@@ -687,6 +694,10 @@ impl App {
             }
         }
         tab.hooks_seen.set(true);
+        if event == "PostToolUse" {
+            self.diff_edited(tab, data);
+            return;
+        }
         let field = |k: &str| data.get(k).and_then(|v| v.as_str()).map(str::to_string);
         {
             let mut r = tab.record.borrow_mut();
