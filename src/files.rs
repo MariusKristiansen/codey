@@ -1,8 +1,8 @@
-//! The files panel: a folder explorer over the repositories the tab works in
-//! (the diff panel's list) or, outside any repository, the tab's folder, with
-//! a preview of the selected file. In a repository it lists what git does
-//! (tracked and untracked, not ignored); elsewhere a bounded walk that skips
-//! hidden and build folders.
+//! The files panel: the files of the folders the tab works in (its
+//! repositories, or its folder outside any) and what the branch changes
+//! (`diff`), with a view of the selected file as it is or as a diff. In a
+//! repository it lists what git does (tracked and untracked, not ignored);
+//! elsewhere a bounded walk that skips hidden and build folders.
 
 use crate::float::{Panel, PanelPage};
 use crate::{App, Tab};
@@ -20,8 +20,10 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache
 #[derive(Default)]
 pub struct FilesState {
     pub page: RefCell<Option<Rc<PanelPage>>>,
-    chosen: RefCell<Option<String>>,
+    pub chosen: RefCell<Option<String>>,
     extra: RefCell<Vec<String>>,
+    pub shown: RefCell<Option<String>>,
+    changes: Cell<bool>,
     running: Cell<bool>,
     again: Cell<bool>,
 }
@@ -168,6 +170,20 @@ fn root_for(path: &Path, roots: &[String]) -> String {
 }
 
 impl App {
+    /// Ctrl+Shift+E (all files) and Ctrl+Shift+D (changes): opens the panel
+    /// in that view, switches to it, or closes the panel when it shows it.
+    pub(crate) fn files_toggle(self: &Rc<Self>, tab: &Rc<Tab>, changes: bool) {
+        if self.panel_visible(tab, Panel::Files) && tab.files.changes.get() == changes {
+            self.toggle_panel(tab, Panel::Files);
+            return;
+        }
+        tab.files.changes.set(changes);
+        files_js(tab, &format!("codey.scope('{}')", if changes { "changes" } else { "all" }));
+        if !self.panel_visible(tab, Panel::Files) {
+            self.toggle_panel(tab, Panel::Files);
+        }
+    }
+
     /// Opens the files panel on a file (or folder), scrolled to `line`.
     pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>) -> Result<(), String> {
         let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
@@ -213,13 +229,22 @@ impl App {
                 if let Some(page) = tab.files.page.borrow().clone() {
                     page.set_ready();
                 }
+                if tab.files.changes.get() {
+                    files_js(tab, "codey.scope('changes')");
+                }
                 self.files_refresh(tab);
+                self.diff_reset(tab, false);
             }
             "root" => {
                 tab.files.chosen.replace(msg["root"].as_str().map(str::to_string));
                 self.files_refresh(tab);
+                self.diff_reset(tab, false);
             }
-            "refresh" => self.files_refresh(tab),
+            "refresh" => {
+                self.files_refresh(tab);
+                self.diff_reset(tab, true);
+            }
+            "scope" => tab.files.changes.set(msg["changes"].as_bool().unwrap_or_default()),
             "open" => {
                 let (Some(root), Some(rel)) = (msg["root"].as_str(), msg["path"].as_str()) else { return };
                 let (root, rel) = (root.to_string(), rel.to_string());
@@ -257,7 +282,12 @@ impl App {
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             tab.files.running.set(false);
             if let Ok(data) = data {
+                let root = data["root"].as_str().map(str::to_string);
                 files_js(&tab, &format!("codey.tree({data})"));
+                if *tab.files.shown.borrow() != root {
+                    tab.files.shown.replace(root);
+                    app.diff_reset(&tab, false);
+                }
             }
             if tab.files.again.replace(false) {
                 app.files_refresh(&tab);

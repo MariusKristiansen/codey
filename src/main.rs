@@ -99,7 +99,6 @@ struct App {
     last_saved: RefCell<Saved>,
     font_scale: Cell<f64>,
     stage_uri: String,
-    diff_uri: String,
     files_uri: String,
     socket: RefCell<Option<gio::SocketService>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
@@ -363,13 +362,11 @@ impl App {
             .map(|panel| {
                 let (icon, tip) = match panel {
                     float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
-                    float::Panel::Files => ("folder-symbolic", "Files (Ctrl+Shift+E)"),
-                    float::Panel::Diff => ("document-edit-symbolic", "Diff (Ctrl+Shift+D)"),
+                    float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
                 button.add_css_class("codey-panel-button");
-                button.set_visible(panel != float::Panel::Diff);
                 strip.append(&button);
                 (panel, button)
             })
@@ -958,7 +955,6 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
         stage_uri: pane::install_stage_page(),
-        diff_uri: diff::install_page(),
         files_uri: files::install_page(),
         socket: RefCell::new(None),
         web_session: RefCell::new(None),
@@ -1243,12 +1239,12 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
     add_action(app, &window, "toggle-files", |app| {
         if let Some(t) = app.current_tab() {
-            app.toggle_panel(&t, float::Panel::Files);
+            app.files_toggle(&t, false);
         }
     });
     add_action(app, &window, "toggle-diff", |app| {
         if let Some(t) = app.current_tab() {
-            app.toggle_panel(&t, float::Panel::Diff);
+            app.files_toggle(&t, true);
         }
     });
     add_action(app, &window, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));

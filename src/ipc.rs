@@ -75,7 +75,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
-const DEBUG_USAGE: &str = "usage: codey debug js [--panel files|diff] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
+const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug shot <png> | codey debug action <name>";
 
 /// `file:12` → (`file`, Some(12)), when the file doesn't itself end that way.
 pub fn split_line(arg: &str) -> (&str, Option<u64>) {

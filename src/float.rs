@@ -18,22 +18,23 @@ const TOAST_WIDTH: i32 = 360;
 pub enum Panel {
     Stage,
     Files,
-    Diff,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 3] = [Panel::Stage, Panel::Files, Panel::Diff];
+    pub const ALL: [Panel; 2] = [Panel::Stage, Panel::Files];
 
     pub fn name(self) -> &'static str {
         match self {
             Panel::Stage => "stage",
             Panel::Files => "files",
-            Panel::Diff => "diff",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Panel> {
-        Panel::ALL.into_iter().find(|p| p.name() == name)
+        match name {
+            "diff" => Some(Panel::Files),
+            _ => Panel::ALL.into_iter().find(|p| p.name() == name),
+        }
     }
 }
 
@@ -80,7 +81,6 @@ pub(crate) fn panel_mode(tab: &Tab, panel: Panel, mode: &str) {
     match panel {
         Panel::Stage => crate::pane::stage_mode(tab, mode),
         Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
-        Panel::Diff => crate::diff::diff_js(tab, &format!("codey.mode('{mode}')")),
     }
 }
 
@@ -199,7 +199,7 @@ impl App {
 
     fn panel_hidden(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
         panel_mode(tab, panel, "hidden");
-        if panel == Panel::Diff {
+        if panel == Panel::Files {
             self.diff_shown(tab, false);
         }
         self.sync_strip(tab);
@@ -208,8 +208,10 @@ impl App {
     fn panel_showing(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, mode: &str) {
         panel_mode(tab, panel, mode);
         match panel {
-            Panel::Diff => self.diff_shown(tab, true),
-            Panel::Files => self.files_refresh(tab),
+            Panel::Files => {
+                self.files_refresh(tab);
+                self.diff_shown(tab, true);
+            }
             Panel::Stage => {}
         }
         self.sync_strip(tab);
@@ -228,7 +230,6 @@ impl App {
         match panel {
             Panel::Stage => self.ensure_web(tab).upcast(),
             Panel::Files => self.ensure_files(tab).upcast(),
-            Panel::Diff => self.ensure_diff(tab).upcast(),
         }
     }
 
@@ -249,14 +250,6 @@ impl App {
                 button.add_css_class("codey-panel-active");
             } else {
                 button.remove_css_class("codey-panel-active");
-            }
-        }
-    }
-
-    pub(crate) fn panel_button_visible(&self, tab: &Tab, panel: Panel, visible: bool) {
-        for (p, button) in &tab.panel_buttons {
-            if *p == panel {
-                button.set_visible(visible);
             }
         }
     }

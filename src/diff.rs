@@ -1,4 +1,4 @@
-//! The diff panel: what a branch changes against the branch it was branched
+//! The files panel's changes: what a branch changes against the branch it was branched
 //! from, since the point where it left it, including uncommitted and untracked files; on the
 //! default branch, the uncommitted changes. The repositories are the tab's
 //! folder and every one Claude edited a file in (from `PostToolUse` hooks, or
@@ -6,7 +6,7 @@
 //! git runs off the UI thread, with optional locks off so it never contends
 //! with Claude's own git commands for the index.
 
-use crate::float::{Panel, PanelPage};
+use crate::float::Panel;
 use crate::{App, Tab};
 use gtk::{gio, glib};
 use serde_json::{Value, json};
@@ -23,17 +23,11 @@ const POLL: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct DiffState {
-    pub page: RefCell<Option<Rc<PanelPage>>>,
-    signature: RefCell<Option<String>>,
+    pub signature: RefCell<Option<String>>,
     running: Cell<bool>,
     again: Cell<bool>,
     poll: RefCell<Option<glib::SourceId>>,
-    chosen: RefCell<Option<String>>,
     scanned: Cell<bool>,
-}
-
-pub fn install_page() -> String {
-    crate::float::install_page("diff.html", &include_str!("../assets/diff.html").replace("/*HIGHLIGHT*/", &crate::highlight::css()))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -280,7 +274,6 @@ fn compute(repo: &Repo) -> Value {
 /// when the diff changed. `scanned` is the transcript's repositories, read
 /// once for a tab that has none recorded yet.
 struct Found {
-    repos: Vec<String>,
     signature: Option<String>,
     data: Option<Value>,
     scanned: Option<Vec<String>>,
@@ -323,67 +316,43 @@ fn find(q: Query) -> Found {
     let scanned = q.transcript.as_deref().map(transcript_repos);
     let edited: Vec<String> = q.edited.iter().chain(scanned.iter().flatten()).cloned().collect();
     let repos = known_repos(&q.cwd, &edited);
-    let selected = q.chosen.filter(|c| repos.contains(c)).or_else(|| repos.first().cloned());
+    let selected = q.chosen.clone().or_else(|| repos.first().cloned());
     let Some(selected) = selected else {
-        let data = q.want.then(|| json!({ "error": "no git repository: the session's folder isn't in one, and Claude hasn't edited files in one yet" }));
-        return Found { repos, signature: None, data, scanned };
+        let data = q.want.then(|| json!({ "error": "the session's folder isn't in a git repository, and Claude hasn't edited files in one yet" }));
+        return Found { signature: None, data, scanned };
     };
+    if root_of(Path::new(&selected)).as_deref() != Some(selected.as_str()) {
+        let sig = format!("none\0{selected}");
+        let data = (q.want && q.last.as_deref() != Some(sig.as_str())).then(|| json!({ "error": "not a git repository", "selected": selected }));
+        return Found { signature: Some(sig), data, scanned };
+    }
     let repo = repo(&selected);
     let sig = format!("{selected}\0{}\0{}", repos.join("\0"), signature(&repo));
     let data = (q.want && q.last.as_deref() != Some(sig.as_str())).then(|| {
         let mut d = compute(&repo);
         d["repo"] = Path::new(&selected).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
         d["selected"] = selected.clone().into();
-        d["repos"] = repos.iter().map(|r| json!({ "root": r, "name": Path::new(r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() })).collect();
         d
     });
-    Found { repos, signature: Some(sig), data, scanned }
+    Found { signature: Some(sig), data, scanned }
 }
 
 impl App {
-    pub(crate) fn ensure_diff(self: &Rc<Self>, tab: &Rc<Tab>) -> webkit::WebView {
-        if let Some(p) = tab.diff.page.borrow().as_ref() {
-            return p.web.clone();
-        }
-        let page = self.new_panel_page(tab, &self.diff_uri, |app, tab, msg| app.on_diff_message(tab, msg));
-        let web = page.web.clone();
-        tab.diff.page.replace(Some(page));
-        web
-    }
-
-    fn on_diff_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
-        let kind = msg["type"].as_str().unwrap_or_default();
-        if self.panel_chrome(tab, Panel::Diff, kind) {
-            return;
-        }
-        match kind {
-            "ready" => {
-                if let Some(page) = tab.diff.page.borrow().clone() {
-                    page.set_ready();
-                }
-                tab.diff.signature.replace(None);
-                self.diff_refresh(tab);
-            }
-            "repo" => {
-                tab.diff.chosen.replace(msg["root"].as_str().map(str::to_string));
-                tab.diff.signature.replace(None);
-                self.diff_refresh(tab);
-            }
-            "refresh" => {
-                forget_parents();
-                tab.diff.signature.replace(None);
-                self.diff_refresh(tab);
-            }
-            _ => {}
-        }
-    }
-
     fn diff_visible(&self, tab: &Tab) -> bool {
-        self.panel_visible(tab, Panel::Diff)
+        self.panel_visible(tab, Panel::Files) && tab.files.page.borrow().is_some()
     }
 
-    /// Checks whether the panel applies (showing its strip button) and, when
-    /// the panel is open and the branch changed, sends the new diff.
+    /// Re-reads the diff from scratch, the parent branch included.
+    pub(crate) fn diff_reset(self: &Rc<Self>, tab: &Rc<Tab>, parents: bool) {
+        if parents {
+            forget_parents();
+        }
+        tab.diff.signature.replace(None);
+        self.diff_refresh(tab);
+    }
+
+    /// When the files panel is open and the chosen repository changed, sends
+    /// the new diff.
     pub(crate) fn diff_refresh(self: &Rc<Self>, tab: &Rc<Tab>) {
         if tab.diff.running.replace(true) {
             tab.diff.again.set(true);
@@ -394,10 +363,10 @@ impl App {
         let query = Query {
             cwd: record.cwd,
             edited: record.repos,
-            chosen: tab.diff.chosen.borrow().clone(),
+            chosen: tab.files.chosen.borrow().clone().or_else(|| tab.files.shown.borrow().clone()),
             transcript: record.transcript.filter(|_| scan),
             last: tab.diff.signature.borrow().clone(),
-            want: self.diff_visible(tab) && tab.diff.page.borrow().is_some(),
+            want: self.diff_visible(tab),
         };
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
@@ -412,10 +381,9 @@ impl App {
                     tab.record.borrow_mut().repos = scanned;
                     app.save_if_changed();
                 }
-                app.panel_button_visible(&tab, Panel::Diff, !found.repos.is_empty() || app.diff_visible(&tab));
                 if let Some(data) = found.data {
                     tab.diff.signature.replace(found.signature);
-                    diff_js(&tab, &format!("codey.render({data})"));
+                    crate::files::files_js(&tab, &format!("codey.diff({data})"));
                 }
             }
             if tab.diff.again.replace(false) {
@@ -471,11 +439,5 @@ impl App {
             glib::ControlFlow::Continue
         });
         tab.diff.poll.replace(Some(id));
-    }
-}
-
-pub(crate) fn diff_js(tab: &Tab, script: &str) {
-    if let Some(page) = tab.diff.page.borrow().clone() {
-        page.js(script);
     }
 }

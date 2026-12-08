@@ -8,66 +8,101 @@
 :root {
   --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
   --accent: #e8875f; --add: #b5bd68; --del: #e06c75; --mod: #81a2be; --sel: #2a303c; --field: #282c34;
+  --add-bg: rgba(181,189,104,.13); --del-bg: rgba(224,108,117,.13); --hunk-bg: rgba(129,162,190,.12);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root {
     --bg: #f6f6f7; --chrome: #e8e8eb; --fg: #1b1e26; --dim: #5e6470; --line: #d4d6dc;
     --accent: #c4552f; --add: #3d7a14; --del: #b4232f; --mod: #2a64a8; --sel: #dfe3ea; --field: #fff;
+    --add-bg: rgba(61,122,20,.11); --del-bg: rgba(180,35,47,.10); --hunk-bg: rgba(42,100,168,.09);
     color-scheme: light;
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
-.body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(170px, 32%) 1fr; }
-@media (max-width: 620px) { .body { grid-template-columns: 1fr; grid-template-rows: 40% 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--line); } }
+.body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(190px, 32%) 1fr; }
+@media (max-width: 620px) { .body { grid-template-columns: 1fr; grid-template-rows: 42% 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--line); } }
 .side { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: 0 0 auto; }
+.seg button { font: 12px system-ui, sans-serif; background: transparent; color: var(--dim); border: 0; padding: 2px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--sel); color: var(--fg); }
+.seg button:disabled { opacity: .45; cursor: default; }
+.seg .count { margin-left: 4px; color: var(--dim); }
+.sidebar { display: flex; gap: 6px; align-items: center; margin: 6px 6px 0; }
+.sidebar .seg { width: 100%; } .sidebar .seg button { flex: 1; padding: 3px 6px; }
 .filter { flex: 0 0 auto; margin: 6px; padding: 5px 8px; font: 13px system-ui, sans-serif; background: var(--field); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; outline: none; }
 .filter:focus { border-color: var(--accent); }
+.summary { flex: 0 0 auto; padding: 2px 10px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); display: flex; gap: 10px; flex-wrap: wrap; }
+.summary .add { color: var(--add); } .summary .del { color: var(--del); }
+.summary details { width: 100%; }
+.summary summary { cursor: pointer; }
+.summary ol { margin: 4px 0 0; padding-left: 20px; font: 12px/1.5 ui-monospace, monospace; color: var(--fg); max-height: 120px; overflow: auto; }
 .tree { flex: 1 1 auto; overflow: auto; padding-bottom: 8px; font: 13px/1.65 system-ui, "Cantarell", sans-serif; }
 .row { display: flex; align-items: center; gap: 4px; padding-right: 8px; cursor: pointer; white-space: nowrap; user-select: none; }
 .row:hover { background: var(--chrome); }
 .row.on { background: var(--sel); }
 .row .tw { width: 14px; flex: 0 0 14px; text-align: center; color: var(--dim); font-size: 10px; }
-.row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.dir .nm { font-weight: 600; }
-.row .st { font: 700 11px ui-monospace, monospace; }
-.st.A { color: var(--add); } .st.M, .st.R { color: var(--mod); } .st.D { color: var(--del); } .st.dot { color: var(--mod); }
-.row .sub { color: var(--dim); font-size: 11.5px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
+.row .st { margin-left: auto; padding-left: 6px; font: 700 11px ui-monospace, monospace; }
+.st.A { color: var(--add); } .st.M { color: var(--mod); } .st.R { color: var(--accent); } .st.D { color: var(--del); } .st.dot { color: var(--mod); }
+.row .sub { flex: 1 1 0; color: var(--dim); font-size: 11.5px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
+.row .n { font: 11px ui-monospace, monospace; padding-left: 6px; }
+.n .a { color: var(--add); } .n .d { color: var(--del); margin-left: 3px; }
 .note { color: var(--dim); font-size: 12px; padding: 6px 10px; }
 .view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .vhead { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--chrome); border-bottom: 1px solid var(--line); font: 600 12.5px/1.4 ui-monospace, monospace; }
 .vhead .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .vhead .p span { direction: ltr; unicode-bidi: plaintext; }
-.vhead small { color: var(--dim); font-weight: 400; }
-.vhead button { font: 12px system-ui, sans-serif; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; cursor: pointer; }
+.vhead small { color: var(--dim); font-weight: 400; white-space: nowrap; }
+.vhead > button { font: 12px system-ui, sans-serif; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; cursor: pointer; }
 .vbody { flex: 1 1 auto; overflow: auto; min-height: 0; }
-.code { display: flex; font: 12.5px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; min-width: max-content; }
+.code { position: relative; display: flex; font: 12.5px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; min-width: max-content; }
 .code pre { margin: 0; padding: 6px 0; }
-.code .ln { color: var(--dim); text-align: right; padding: 6px 8px 6px 10px; user-select: none; opacity: .7; border-right: 1px solid var(--line); }
+.code .ln { color: var(--dim); text-align: right; padding: 6px 10px 6px 10px; user-select: none; opacity: .7; border-right: 1px solid var(--line); }
 .code .tx { padding: 6px 12px; tab-size: 4; }
-.code { position: relative; }
 .mark { position: absolute; left: 0; right: 0; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); border-left: 3px solid var(--accent); }
+.gm { position: absolute; width: 4px; pointer-events: none; }
+.gm.add { background: var(--add); } .gm.mod { background: var(--mod); }
+.gm.del { width: 0; height: 0 !important; border-left: 6px solid var(--del); border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
 .img { min-height: 100%; display: grid; place-items: center; padding: 12px; background: repeating-conic-gradient(rgba(128,128,128,.14) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .img img { max-width: 100%; max-height: calc(100vh - 140px); }
 iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 .empty { color: var(--dim); padding: 24px; text-align: center; }
+table { border-collapse: collapse; width: 100%; font: 12.5px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; }
+td { padding: 0 8px; vertical-align: top; }
+td.ln { width: 1%; color: var(--dim); text-align: right; user-select: none; white-space: nowrap; opacity: .75; padding: 0 6px; }
+td.code { white-space: pre-wrap; word-break: break-all; }
+tr.add td { background: var(--add-bg); }
+tr.del td { background: var(--del-bg); }
+tr.hunk td { background: var(--hunk-bg); color: var(--mod); padding-top: 2px; padding-bottom: 2px; }
+tr.meta td { color: var(--dim); font-style: italic; }
 </style>
 </head>
 <body>
 <header class="hb">
-  <span class="hb-title" title="The folders this session works in">Files</span>
+  <span class="hb-title" title="The folders this session works in, and what its branch changes">Files</span>
   <select class="hb-pick" id="rootPick" hidden title="Folders this session works in, most recently edited first"></select>
   <span class="hb-sub" id="ttl"></span>
-  <button class="hb-btn icon i-refresh" id="refreshBtn" title="List the files again"></button>
+  <button class="hb-btn icon i-refresh" id="refreshBtn" title="List the files and work out the branch's base again"></button>
   <span class="hb-sep"></span>
   <button class="hb-btn icon i-pin" id="pinBtn" title="Pin the files next to the terminal"></button>
   <button class="hb-btn icon i-close" id="closeBtn" title="Close the files"></button>
 </header>
 <div class="body">
   <div class="side">
+    <div class="sidebar">
+      <div class="seg" id="scopeSeg">
+        <button id="allBtn" class="on" title="Every file (Ctrl+Shift+E)">All</button>
+        <button id="changesBtn" title="What the branch changes (Ctrl+Shift+D)">Changes<span class="count" id="changesCount"></span></button>
+      </div>
+    </div>
     <input class="filter" id="filter" placeholder="Filter files…" autocomplete="off" spellcheck="false">
+    <div class="summary" id="summary" hidden></div>
     <div class="tree" id="tree"><div class="note">Loading…</div></div>
   </div>
   <div class="view" id="view"><div class="empty">Pick a file to preview it.</div></div>
@@ -77,46 +112,86 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
   const $ = id => document.getElementById(id);
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, lastPreview = null;
-  let pending = null, line = null;
+  let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, preview = null;
+  let pending = null, line = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
 
-  function reveal(r) {
-    pending = null;
-    const parts = r.path ? r.path.split('/') : [];
-    for (let i = 1; i < parts.length + (r.dir ? 1 : 0); i++) open.add(parts.slice(0, i).join('/'));
-    $('filter').value = '';
-    if (r.dir || !r.path) { renderTree(); return; }
-    line = r.line || null;
-    if (line) rendered = false;
-    current = r.path;
-    lastPreview = null;
-    renderTree();
-    $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
-    post({ type: 'open', root, path: r.path });
+  const changes = () => diff && !diff.error && diff.selected === root ? diff : null;
+  const changed = path => changes()?.files.find(f => f.path === path) || null;
+
+  function unquote(p) {
+    if (!p.startsWith('"')) return p;
+    try { return JSON.parse(p); } catch { return p.slice(1, -1); }
   }
 
-  function build(files, status) {
+  function parse(patch, hl) {
+    const out = [];
+    let f = null;
+    const lines = patch.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i], h = hl[i] ?? null;
+      if (line.startsWith('diff --git ')) {
+        f = { path: '', old: '', status: 'M', add: 0, del: 0, lines: [], binary: false };
+        const m = line.match(/^diff --git (?:"?a\/)(.*?)"? (?:"?b\/)(.*?)"?$/);
+        if (m) { f.old = m[1]; f.path = m[2]; }
+        out.push(f);
+        continue;
+      }
+      if (!f) continue;
+      if (f.lines.length === 0) {
+        if (line.startsWith('new file mode')) { f.status = 'A'; continue; }
+        if (line.startsWith('deleted file mode')) { f.status = 'D'; continue; }
+        if (line.startsWith('rename from ')) { f.status = 'R'; f.old = unquote(line.slice(12)); continue; }
+        if (line.startsWith('rename to ')) { f.path = unquote(line.slice(10)); continue; }
+        if (line.startsWith('Binary files')) { f.binary = true; continue; }
+        if (line.startsWith('--- ')) { const p = line.slice(4); if (p !== '/dev/null') f.old = unquote(p).replace(/^a\//, ''); continue; }
+        if (line.startsWith('+++ ')) { const p = line.slice(4); if (p !== '/dev/null') f.path = unquote(p).replace(/^b\//, ''); else f.path = f.old; continue; }
+        if (!line.startsWith('@@')) continue;
+      }
+      if (line.startsWith('@@')) { f.lines.push(['h', line]); continue; }
+      const c = line[0];
+      if (c === '+') { f.add++; f.lines.push(['+', line.slice(1), h]); }
+      else if (c === '-') { f.del++; f.lines.push(['-', line.slice(1), h]); }
+      else if (c === ' ') f.lines.push([' ', line.slice(1), h]);
+      else if (c === '\\') f.lines.push(['m', line.slice(2)]);
+    }
+    for (const f of out) if (f.path.startsWith('/dev/null')) f.path = f.old;
+    return out;
+  }
+
+  function statusOf(path) {
+    const c = changes();
+    if (c) return c.files.find(f => f.path === path)?.status || '';
+    return data?.status?.[path] || '';
+  }
+
+  function build(files) {
     const top = { dirs: new Map(), files: [], changed: false };
     for (const p of files) {
-      const parts = p.split('/');
+      const parts = p.split('/'), st = statusOf(p);
       let node = top;
       for (let i = 0; i < parts.length - 1; i++) {
         if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [], changed: false });
         node = node.dirs.get(parts[i]);
-        if (status[p]) node.changed = true;
+        if (st) node.changed = true;
       }
-      node.files.push({ name: parts[parts.length - 1], path: p, st: status[p] || '' });
+      node.files.push({ name: parts[parts.length - 1], path: p, st });
     }
     return top;
   }
 
-  function fileRow(f, depth, sub) {
+  function fileRow(f, depth, sub, counts) {
     const row = el('div', 'row' + (f.path === current ? ' on' : ''));
     row.style.paddingLeft = `${6 + depth * 14}px`;
     row.append(el('span', 'tw', ''));
     const nm = el('span', 'nm', f.name); nm.title = f.path;
     row.append(nm);
-    if (sub) row.append(el('span', 'sub', sub));
+    row.append(el('span', 'sub', sub || ''));
+    if (counts) {
+      const n = el('span', 'n');
+      if (counts.binary) n.append(el('span', '', 'bin'));
+      else n.append(el('span', 'a', `+${counts.add}`), el('span', 'd', `−${counts.del}`));
+      row.append(n);
+    }
     if (f.st) row.append(el('span', 'st ' + f.st, f.st));
     row.addEventListener('click', () => select(f.path));
     return row;
@@ -137,17 +212,62 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     for (const f of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) out.append(fileRow(f, depth));
   }
 
+  const terms = () => $('filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (p, q) => { const l = p.toLowerCase(); return q.every(t => l.includes(t)); };
+  const split = p => { const i = p.lastIndexOf('/'); return [p.slice(i + 1), i > 0 ? p.slice(0, i) : '']; };
+
+  function renderSummary() {
+    const box = $('summary'), c = changes();
+    box.hidden = scope !== 'changes' || !c;
+    if (box.hidden) return;
+    commitsOpen = box.querySelector('details')?.open ?? commitsOpen;
+    box.replaceChildren();
+    const add = c.files.reduce((s, f) => s + f.add, 0), del = c.files.reduce((s, f) => s + f.del, 0);
+    box.append(el('span', '', `${c.files.length} file${c.files.length === 1 ? '' : 's'}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
+    if (c.truncated) box.append(el('span', '', 'diff cut at 4 MB'));
+    if (c.skipped) box.append(el('span', '', `${c.skipped} new file${c.skipped === 1 ? '' : 's'} not shown (large or many)`));
+    if (c.mode === 'uncommitted') box.append(el('span', '', `uncommitted, against HEAD (${c.why})`));
+    else if (c.commits.length) {
+      const det = el('details');
+      det.open = commitsOpen;
+      det.addEventListener('toggle', () => { commitsOpen = det.open; });
+      det.append(el('summary', '', `${c.commits.length} commit${c.commits.length === 1 ? '' : 's'} on the branch`));
+      const ol = el('ol');
+      for (const m of c.commits) ol.append(el('li', '', m));
+      det.append(ol);
+      box.append(det);
+    } else box.append(el('span', '', 'no commits yet, uncommitted only'));
+  }
+
+  function renderScope() {
+    const c = changes();
+    $('allBtn').classList.toggle('on', scope === 'all');
+    $('changesBtn').classList.toggle('on', scope === 'changes');
+    $('changesBtn').disabled = !c && scope !== 'changes';
+    $('changesBtn').title = c ? 'What the branch changes (Ctrl+Shift+D)' : diff?.error ? `No changes to show: ${diff.error}` : 'What the branch changes (Ctrl+Shift+D)';
+    $('changesCount').textContent = c ? String(c.files.length) : '';
+  }
+
   function renderTree() {
+    renderScope();
+    renderSummary();
     const box = $('tree'), scroll = box.scrollTop;
     box.replaceChildren();
+    const q = terms();
+    if (scope === 'changes') {
+      const c = changes();
+      if (!c) { box.append(el('div', 'note', diff?.error ? `No changes to show: ${diff.error}.` : 'Loading…')); return; }
+      const hits = c.files.filter(f => matches(f.path, q));
+      for (const f of hits) { const [name, dir] = split(f.path); box.append(fileRow({ name, path: f.path, st: f.status }, 0, dir, f)); }
+      if (!c.files.length) box.append(el('div', 'note', c.mode === 'uncommitted' ? 'No uncommitted changes.' : 'No changes on this branch yet.'));
+      else if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
+      box.scrollTop = scroll;
+      return;
+    }
     if (!data || data.error) { box.append(el('div', 'note', data ? data.error : 'Loading…')); return; }
-    const q = $('filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (q.length) {
-      const hits = data.files.filter(p => { const l = p.toLowerCase(); return q.every(t => l.includes(t)); });
-      for (const p of hits.slice(0, 400)) {
-        const i = p.lastIndexOf('/');
-        box.append(fileRow({ name: p.slice(i + 1), path: p, st: data.status[p] || '' }, 0, i > 0 ? p.slice(0, i) : ''));
-      }
+      const hits = data.files.filter(p => matches(p, q));
+      for (const p of hits.slice(0, 400)) { const [name, dir] = split(p); box.append(fileRow({ name, path: p, st: statusOf(p) }, 0, dir)); }
       if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
       if (hits.length > 400) box.append(el('div', 'note', `${hits.length - 400} more…`));
     } else {
@@ -157,13 +277,43 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     box.scrollTop = scroll;
   }
 
-  function select(path) {
-    current = path;
-    line = null;
+  function setScope(s, tell = true) {
+    if (s === scope) return;
+    scope = s;
+    if (tell) post({ type: 'scope', changes: s === 'changes' });
+    renderTree();
+  }
+
+  function expandTo(path) {
     const parts = path.split('/');
     for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/'));
+  }
+
+  function select(path, mode) {
+    current = path;
+    line = null;
+    const f = changed(path);
+    vmode = mode || (f && (scope === 'changes' || f.status === 'D') ? 'diff' : 'file');
+    if (!f) vmode = 'file';
+    expandTo(path);
     renderTree();
-    post({ type: 'open', root, path });
+    showView();
+  }
+
+  function reveal(r) {
+    pending = null;
+    $('filter').value = '';
+    if (!r.path) { renderTree(); return; }
+    if (r.dir) { setScope('all'); for (const p of r.path.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))) open.add(p); renderTree(); return; }
+    if (scope === 'changes' && !changed(r.path)) setScope('all');
+    current = r.path;
+    line = r.line || null;
+    if (line) rendered = false;
+    vmode = 'file';
+    expandTo(r.path);
+    renderTree();
+    $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
+    showView(true);
   }
 
   function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
@@ -172,53 +322,165 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     return `<!doctype html><meta charset=utf-8><style>:root{color-scheme:light dark;--fg:#1b1e26;--bg:#f6f6f7;--code:#eceef2;--line:#d9dce4}@media (prefers-color-scheme: dark){:root{--fg:#e3e5ea;--bg:#1e2128;--code:#282c34;--line:#3a3f4b}}body{font:14px/1.6 system-ui,sans-serif;max-width:80ch;margin:16px auto;padding:0 18px;color:var(--fg);background:var(--bg)}a{color:#5a9cf0}pre{background:var(--code);padding:10px;border-radius:6px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:.9em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:4px 8px}</style>${html}`;
   }
 
-  function renderPreview(p) {
+  function showView(fresh) {
+    if (!current) { $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); shown = null; return; }
+    const f = changed(current);
+    if (vmode === 'diff' && f) { render(); return; }
+    if (fresh || !preview || preview.path !== current) post({ type: 'open', root, path: current });
+    if (preview && preview.path === current) render();
+    else renderHead(f, null);
+  }
+
+  function renderHead(f, p) {
     const view = $('view');
-    const same = lastPreview && lastPreview.path === p.path;
-    const scroll = same ? view.querySelector('.vbody')?.scrollTop ?? 0 : 0;
-    lastPreview = p;
-    view.replaceChildren();
     const head = el('div', 'vhead');
-    const name = el('span', 'p'); name.append(el('span', '', p.path)); name.title = `${root}/${p.path}`;
+    const name = el('span', 'p'); name.append(el('span', '', current)); name.title = `${root}/${current}`;
+    if (f && f.status === 'R') name.title += ` (renamed from ${f.old})`;
     head.append(name);
-    if (p.lang) head.append(el('small', '', p.lang));
-    if (p.lines) head.append(el('small', '', `${p.lines} lines`));
-    if (p.size !== undefined) head.append(el('small', '', size(p.size)));
-    if (p.kind === 'markdown') {
-      const b = el('button', '', rendered ? 'Source' : 'Rendered');
-      b.addEventListener('click', () => { rendered = !rendered; renderPreview(p); });
-      head.append(b);
-    }
-    view.append(head);
-    const body = el('div', 'vbody');
-    view.append(body);
-    if (p.kind === 'image') {
-      const box = el('div', 'img'); const img = el('img'); img.src = p.url; box.append(img); body.append(box);
-    } else if (p.kind === 'markdown' && rendered) {
-      const f = el('iframe'); f.setAttribute('sandbox', ''); f.srcdoc = themedDoc(p.html); body.append(f);
-    } else if (p.kind === 'text' || p.kind === 'markdown') {
-      const lines = p.text.endsWith('\n') ? p.text.slice(0, -1).split('\n') : p.text.split('\n');
-      const code = el('div', 'code');
-      const tx = el('pre', 'tx');
-      if (p.code) tx.innerHTML = p.code; else tx.textContent = lines.join('\n');
-      code.append(el('pre', 'ln', lines.map((_, i) => i + 1).join('\n')), tx);
-      body.append(code);
-    } else {
-      body.append(el('div', 'empty', p.text));
-    }
-    body.scrollTop = scroll;
-    if (line) {
-      const tx = body.querySelector('.tx');
-      if (tx) {
-        const top = parseFloat(getComputedStyle(tx).paddingTop), bottom = parseFloat(getComputedStyle(tx).paddingBottom);
-        const lh = (tx.getBoundingClientRect().height - top - bottom) / (p.text.endsWith('\n') ? p.text.slice(0, -1) : p.text).split('\n').length;
-        const mark = el('div', 'mark');
-        mark.style.top = `${top + (line - 1) * lh}px`;
-        mark.style.height = `${lh}px`;
-        tx.parentNode.append(mark);
-        if (!same) body.scrollTop = Math.max(0, top + (line - 1) * lh - body.clientHeight / 3);
+    if (vmode === 'diff' && f) {
+      if (f.status === 'R') head.append(el('small', '', `← ${f.old}`));
+      if (!f.binary) head.append(el('small', '', `+${f.add} −${f.del}`));
+    } else if (p) {
+      if (p.lang) head.append(el('small', '', p.lang));
+      if (p.lines) head.append(el('small', '', `${p.lines} lines`));
+      if (p.size !== undefined) head.append(el('small', '', size(p.size)));
+      if (p.kind === 'markdown') {
+        const b = el('button', '', rendered ? 'Source' : 'Rendered');
+        b.addEventListener('click', () => { rendered = !rendered; render(); });
+        head.append(b);
       }
     }
+    if (f) {
+      const seg = el('div', 'seg');
+      for (const [m, label] of [['file', 'File'], ['diff', 'Diff']]) {
+        const b = el('button', vmode === m ? 'on' : '', label);
+        b.disabled = m === 'file' && f.status === 'D';
+        b.addEventListener('click', () => { if (vmode !== m) { vmode = m; showView(); } });
+        seg.append(b);
+      }
+      head.append(seg);
+    }
+    view.replaceChildren(head);
+    const body = el('div', 'vbody');
+    view.append(body);
+    return body;
+  }
+
+  function render() {
+    const key = `${root}\0${current}\0${vmode}`;
+    const old = $('view').querySelector('.vbody');
+    const scroll = shown === key && old ? old.scrollTop : null;
+    shown = key;
+    const f = changed(current);
+    let body;
+    if (vmode === 'diff' && f) {
+      body = renderHead(f, null);
+      renderDiff(f, body);
+    } else {
+      body = renderHead(f, preview);
+      renderFile(preview, f, body, scroll === null);
+    }
+    if (scroll !== null) body.scrollTop = scroll;
+  }
+
+  function renderDiff(f, body) {
+    if (f.binary) { body.append(el('div', 'note', 'Binary file.')); return; }
+    if (!f.lines.length) { body.append(el('div', 'note', f.status === 'R' ? 'Renamed without changes.' : 'No textual changes.')); return; }
+    const table = el('table');
+    let o = 0, n = 0;
+    for (const [k, text, h] of f.lines) {
+      const tr = el('tr');
+      if (k === 'h') {
+        const m = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+        if (m) { o = +m[1]; n = +m[2]; }
+        tr.className = 'hunk';
+        const td = el('td', '', m ? (m[3].trim() || '…') : text); td.colSpan = 3;
+        tr.append(td);
+      } else if (k === 'm') {
+        tr.className = 'meta';
+        const td = el('td', '', text); td.colSpan = 3; tr.append(td);
+      } else {
+        tr.className = k === '+' ? 'add' : k === '-' ? 'del' : '';
+        const code = el('td', 'code');
+        if (h) code.innerHTML = h; else code.textContent = text || ' ';
+        tr.append(el('td', 'ln', k === '+' ? '' : String(o)), el('td', 'ln', k === '-' ? '' : String(n)), code);
+        if (k !== '+') o++;
+        if (k !== '-') n++;
+      }
+      table.append(tr);
+    }
+    body.append(table);
+  }
+
+  // Where the diff touches the new file: added and modified lines, and the
+  // places where lines were removed.
+  function gutter(f) {
+    const marks = [];
+    let n = 0, dels = 0, adds = 0;
+    const flush = () => { if (dels && !adds) marks.push({ kind: 'del', line: n }); dels = 0; adds = 0; };
+    for (const [k, text] of f.lines) {
+      if (k === 'h') { flush(); const m = text.match(/\+(\d+)/); if (m) n = +m[1]; }
+      else if (k === ' ') { flush(); n++; }
+      else if (k === '-') dels++;
+      else if (k === '+') { marks.push({ kind: dels ? 'mod' : 'add', line: n }); adds++; n++; }
+    }
+    flush();
+    return marks;
+  }
+
+  function renderFile(p, f, body, first) {
+    if (p.kind === 'image') {
+      const box = el('div', 'img'); const img = el('img'); img.src = p.url; box.append(img); body.append(box);
+      return;
+    }
+    if (p.kind === 'markdown' && rendered) {
+      const fr = el('iframe'); fr.setAttribute('sandbox', ''); fr.srcdoc = themedDoc(p.html); body.append(fr);
+      return;
+    }
+    if (p.kind !== 'text' && p.kind !== 'markdown') { body.append(el('div', 'empty', p.text)); return; }
+    const lines = (p.text.endsWith('\n') ? p.text.slice(0, -1) : p.text).split('\n');
+    const code = el('div', 'code');
+    const ln = el('pre', 'ln', lines.map((_, i) => i + 1).join('\n'));
+    const tx = el('pre', 'tx');
+    if (p.code) tx.innerHTML = p.code; else tx.textContent = lines.join('\n');
+    code.append(ln, tx);
+    body.append(code);
+    const top = parseFloat(getComputedStyle(tx).paddingTop), bottom = parseFloat(getComputedStyle(tx).paddingBottom);
+    const lh = (tx.getBoundingClientRect().height - top - bottom) / lines.length;
+    const at = l => top + (l - 1) * lh;
+    if (f && !f.binary) {
+      const x = ln.offsetWidth - 2;
+      for (const m of gutter(f)) {
+        const g = el('div', 'gm ' + m.kind);
+        g.style.left = `${x}px`;
+        g.style.top = m.kind === 'del' ? `${at(m.line) - 4}px` : `${at(m.line)}px`;
+        g.style.height = `${lh}px`;
+        code.append(g);
+      }
+    }
+    if (line) {
+      const mark = el('div', 'mark');
+      mark.style.top = `${at(line)}px`;
+      mark.style.height = `${lh}px`;
+      code.append(mark);
+      if (first) body.scrollTop = Math.max(0, at(line) - body.clientHeight / 3);
+    } else if (first && f && !f.binary) {
+      const m = gutter(f)[0];
+      if (m) body.scrollTop = Math.max(0, at(m.line) - body.clientHeight / 3);
+    }
+  }
+
+  function renderTitle() {
+    const pick = $('rootPick'), c = changes();
+    const name = data?.name || (root || '').split('/').pop();
+    const parts = [];
+    if (pick.hidden && name) parts.push(document.createTextNode(`${name} `));
+    if (c) {
+      parts.push(document.createTextNode(`${c.branch} `));
+      parts.push(el('small', '', c.mode === 'uncommitted' ? 'uncommitted' : `vs ${c.base}`));
+    }
+    $('ttl').replaceChildren(...parts);
+    $('ttl').title = root || '';
   }
 
   $('filter').addEventListener('input', renderTree);
@@ -226,6 +488,8 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     if (e.key === 'Escape') { $('filter').value = ''; renderTree(); }
     if (e.key === 'Enter') { const first = $('tree').querySelector('.row:not(.dir)'); if (first) first.click(); }
   });
+  $('allBtn').addEventListener('click', () => setScope('all'));
+  $('changesBtn').addEventListener('click', () => setScope('changes'));
   $('rootPick').addEventListener('change', e => post({ type: 'root', root: e.target.value }));
   $('refreshBtn').addEventListener('click', () => post({ type: 'refresh' }));
   $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
@@ -237,26 +501,49 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
       $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the files next to the terminal';
       $('pinBtn').classList.toggle('on', pinned);
     },
+    scope(s) {
+      setScope(s, false);
+      if (s === 'changes' && changes() && !changed(current)) {
+        const first = changes().files[0];
+        if (first) select(first.path, 'diff');
+      }
+    },
     tree(d) {
       const pick = $('rootPick');
       const roots = d.roots || [];
       pick.hidden = roots.length < 2;
       pick.replaceChildren(...roots.map(r => { const o = el('option', '', r.name); o.value = r.root; o.title = r.root; return o; }));
       if (d.root) pick.value = d.root;
-      $('ttl').textContent = pick.hidden ? (d.root || '') : '';
-      $('ttl').title = d.root || '';
-      if (d.root !== root) { open = new Set(); current = null; lastPreview = null; $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); }
+      if (d.root !== root) { open = new Set(); current = null; preview = null; shown = null; showView(); }
       root = d.root || null;
       data = d;
-      tree = d.error ? null : build(d.files, d.status);
+      tree = d.error ? null : build(d.files);
+      renderTitle();
       renderTree();
       if (pending && pending.root === root) reveal(pending);
-      else if (current && data.files && data.files.includes(current)) post({ type: 'open', root, path: current });
+      else if (current && vmode === 'file' && data.files?.includes(current)) post({ type: 'open', root, path: current });
+    },
+    diff(d) {
+      diff = d;
+      if (!d.error) diff.files = parse(d.patch, d.hl || []);
+      if (data && !data.error) tree = build(data.files);
+      renderTitle();
+      if (scope === 'changes' && !changes() && !d.error) return;
+      renderTree();
+      if (scope === 'changes' && changes() && !current) {
+        const first = changes().files[0];
+        if (first) { select(first.path, 'diff'); return; }
+      }
+      if (current) showView();
     },
     reveal(r) {
       if (data && !data.error && r.root === root) reveal(r); else pending = r;
     },
-    preview(p) { if (p.path === current) renderPreview(p); },
+    preview(p) {
+      if (p.path !== current) return;
+      preview = p;
+      if (vmode === 'file' || !changed(current)) render();
+    },
   };
   post({ type: 'ready' });
 })();
