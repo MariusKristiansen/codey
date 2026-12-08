@@ -26,7 +26,7 @@ pub struct FilesState {
 }
 
 pub fn install_page() -> String {
-    crate::float::install_page("files.html", include_str!("../assets/files.html"))
+    crate::float::install_page("files.html", &include_str!("../assets/files.html").replace("/*HIGHLIGHT*/", &crate::highlight::css()))
 }
 
 fn walk(root: &Path) -> (Vec<String>, bool) {
@@ -138,12 +138,17 @@ fn preview(root: &str, rel: &str) -> Value {
         return json!({ "path": rel, "kind": "binary", "size": size, "text": "binary file" });
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
+    let lines = text.lines().count();
+    let (lang, code) = match crate::highlight::highlight(&path, &text) {
+        Some((lang, code)) => (Some(lang), Some(code)),
+        None => (None, None),
+    };
     if matches!(ext.as_str(), "md" | "markdown") {
         let mut html = String::new();
         pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(&text, pulldown_cmark::Options::all()));
-        return json!({ "path": rel, "kind": "markdown", "size": size, "text": text, "html": html });
+        return json!({ "path": rel, "kind": "markdown", "size": size, "lines": lines, "text": text, "lang": lang, "code": code, "html": html });
     }
-    json!({ "path": rel, "kind": "text", "size": size, "text": text })
+    json!({ "path": rel, "kind": "text", "size": size, "lines": lines, "text": text, "lang": lang, "code": code })
 }
 
 impl App {

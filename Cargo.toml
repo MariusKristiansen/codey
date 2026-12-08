@@ -12,6 +12,8 @@ serde_json = "1"
 libc = "0.2"
 webkit = { package = "webkit6", version = "0.6", features = ["v2_48"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+syntect = { version = "5", default-features = false, features = ["html", "parsing", "regex-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
 
 [profile.release]
 lto = "thin"

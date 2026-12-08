@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <style>
 /*PANEL_HEADER*/
+/*HIGHLIGHT*/
 :root {
   --bg: #1e2128; --chrome: #16181d; --fg: #e6e6e6; --dim: #8d93a1; --line: #353a45;
   --accent: #e8875f; --add: #b5bd68; --del: #e06c75; --mod: #81a2be; --sel: #2a303c; --field: #282c34;
@@ -161,6 +162,8 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     const head = el('div', 'vhead');
     const name = el('span', 'p'); name.append(el('span', '', p.path)); name.title = `${root}/${p.path}`;
     head.append(name);
+    if (p.lang) head.append(el('small', '', p.lang));
+    if (p.lines) head.append(el('small', '', `${p.lines} lines`));
     if (p.size !== undefined) head.append(el('small', '', size(p.size)));
     if (p.kind === 'markdown') {
       const b = el('button', '', rendered ? 'Source' : 'Rendered');
@@ -177,7 +180,9 @@ iframe { width: 100%; height: 100%; border: 0; display: block; background: var(-
     } else if (p.kind === 'text' || p.kind === 'markdown') {
       const lines = p.text.endsWith('\n') ? p.text.slice(0, -1).split('\n') : p.text.split('\n');
       const code = el('div', 'code');
-      code.append(el('pre', 'ln', lines.map((_, i) => i + 1).join('\n')), el('pre', 'tx', lines.join('\n')));
+      const tx = el('pre', 'tx');
+      if (p.code) tx.innerHTML = p.code; else tx.textContent = lines.join('\n');
+      code.append(el('pre', 'ln', lines.map((_, i) => i + 1).join('\n')), tx);
       body.append(code);
     } else {
       body.append(el('div', 'empty', p.text));

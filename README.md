@@ -82,7 +82,9 @@ A file list with +/− counts sits on top, the selected file's diff with old and
 
 A folder explorer (folder on the panel strip, Ctrl+Shift+E) over the same repositories as the diff panel (the tab's folder and every one Claude edited in, with a picker when there's more than one), or the tab's folder when it isn't in a repository. In a repository it lists what git lists (tracked and untracked files, not ignored ones) with git's status: **A** new, **M** modified, a dot on folders holding changes. Outside one it walks the folder, skipping hidden folders, `node_modules`, `target`, `bin`, `obj`, and stops at 20,000 files.
 
-The filter box matches every word anywhere in the path (Enter opens the first hit, Esc clears). Selecting a file previews it beside the tree (stacked below it in a narrow panel): text with line numbers (up to 2 MB), Markdown rendered (in a sandboxed frame, scripts off) with a Source toggle, images on a checkerboard (up to 15 MB). The list and the open file refresh when Claude finishes a turn or edits a file, and with ↻.
+The filter box matches every word anywhere in the path (Enter opens the first hit, Esc clears). Selecting a file previews it beside the tree (stacked below it in a narrow panel): text with line numbers (up to 2 MB) and syntax highlighting, Markdown rendered (in a sandboxed frame, scripts off) with a Source toggle, images on a checkerboard (up to 15 MB). Highlighting uses syntect with bat's grammars (via two-face, about 200 languages and formats, embedded ones included), picked by file name, extension (plus a few aliases: `.csproj`/`.props`/`.xaml` as XML, `.jsonc` as JSON, `.env` as shell, shader files as C) or the first line (`#!`). It is emitted as CSS classes, so one page carries OneHalfDark and OneHalfLight and follows the system theme. Files over 1 MB or with lines over 4,000 characters (minified) are shown plain.
+
+The list and the open file refresh when Claude finishes a turn or edits a file, and with ↻.
 
 ## Keys
 

@@ -5,6 +5,7 @@ mod diff;
 mod files;
 mod gapview;
 mod gst;
+mod highlight;
 mod fixedbox;
 mod float;
 mod ipc;
