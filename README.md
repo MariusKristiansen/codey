@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/io.github.codey.svg" alt="codey" width="128"></p>
+
 # codey
 
 A terminal for Claude Code sessions: browser-style tabs that come back after a restart.
