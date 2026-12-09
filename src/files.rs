@@ -92,7 +92,8 @@ fn tree(cwd: &str, edited: &[String], extra: &[String]) -> Value {
     }
     let list = |root: &str| {
         let dir = Path::new(root);
-        let (files, truncated, status) = match crate::diff::tracked_files(dir) {
+        let git = crate::diff::root_of(dir).as_deref() == Some(root);
+        let (files, truncated, status) = match crate::diff::tracked_files(dir).filter(|_| git) {
             Some(list) => {
                 let files: Vec<String> = list.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect();
                 let mut status = serde_json::Map::new();
@@ -109,7 +110,7 @@ fn tree(cwd: &str, edited: &[String], extra: &[String]) -> Value {
             }
         };
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string());
-        json!({ "root": root, "name": name, "files": files, "status": status, "truncated": truncated })
+        json!({ "root": root, "name": name, "git": git, "files": files, "status": status, "truncated": truncated })
     };
     json!({ "roots": roots.iter().map(|r| list(r)).collect::<Vec<_>>() })
 }
