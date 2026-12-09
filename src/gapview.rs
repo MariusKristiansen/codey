@@ -4,7 +4,9 @@
 //! lines), but this view opens a gap under it and draws the entry there:
 //! everything from the marker upward is drawn shifted up by the gap, so newer
 //! output stays where Claude Code put it and older text scrolls out of view,
-//! as in a chat. Entries are the stage's snapshots, so an item never changes
+//! as in a chat. Empty rows below the last marker are used first: the text
+//! between the gap and them moves down into them instead, so a short session
+//! keeps its top and the prompt box stays put. Entries are the stage's snapshots, so an item never changes
 //! when its source file is overwritten.
 //!
 //! VTE handles the mouse by its own coordinates, which don't know about the
@@ -212,6 +214,10 @@ mod imp {
         pub hover: RefCell<Option<CodeRef>>,
         pub placed: RefCell<Vec<Placed>>,
         pub held: Cell<bool>,
+        /// The longest run of empty rows below the last marker: (first, count).
+        pub blank: Cell<(i64, i64)>,
+        /// How far everything is drawn down, into the empty rows at the bottom.
+        pub down: Cell<f32>,
     }
 
     #[glib::object_subclass]
@@ -285,8 +291,9 @@ mod imp {
             let height = obj.height() as f32;
             // Slices between gap anchors, top to bottom. A slice above gap k is
             // shifted up by the heights of gap k and every gap below it.
+            let down = self.down.get();
             let mut top = f32::MIN;
-            let mut shift: f32 = placed.iter().map(|p| p.height).sum();
+            let mut shift: f32 = placed.iter().map(|p| p.height).sum::<f32>() - down;
             for p in placed.iter() {
                 let from = (top - shift).max(0.0);
                 let clip = graphene::Rect::new(0.0, from, width, (p.y - shift) - from);
@@ -302,7 +309,17 @@ mod imp {
                 shift -= p.height;
                 top = p.y;
             }
-            let clip = graphene::Rect::new(0.0, top, width, height - top);
+            let settled = obj.settled_y().min(height);
+            let clip = graphene::Rect::new(0.0, top + down, width, settled - top - down);
+            if clip.height() > 0.0 {
+                snapshot.save();
+                snapshot.push_clip(&clip);
+                snapshot.translate(&graphene::Point::new(0.0, down));
+                obj.snapshot_child(&child, snapshot);
+                snapshot.pop();
+                snapshot.restore();
+            }
+            let clip = graphene::Rect::new(0.0, settled.max(top + down), width, height - settled.max(top + down));
             if clip.height() > 0.0 {
                 snapshot.push_clip(&clip);
                 obj.snapshot_child(&child, snapshot);
@@ -417,8 +434,25 @@ impl GapView {
         #[allow(deprecated)]
         let pad = term.style_context().padding();
         let top = origin.y() + pad.top() as f32 + row as f32 * ch;
+        if top >= self.settled_y() - 0.5 {
+            return top;
+        }
         let shift: f32 = self.imp().placed.borrow().iter().filter(|p| p.y >= top + ch - 0.5).map(|p| p.height).sum();
-        top - shift
+        top - shift + self.imp().down.get()
+    }
+
+    /// Where the empty rows after the last marker end: rows from here down
+    /// (the prompt box) are drawn where they are.
+    fn settled_y(&self) -> f32 {
+        let Some(term) = self.imp().term.borrow().clone() else { return f32::MAX };
+        if self.imp().placed.borrow().is_empty() {
+            return f32::MAX;
+        }
+        let (first, count) = self.imp().blank.get();
+        let origin = term.compute_point(self, &graphene::Point::new(0.0, 0.0)).unwrap_or(graphene::Point::new(0.0, 0.0));
+        #[allow(deprecated)]
+        let pad = term.style_context().padding();
+        origin.y() + pad.top() as f32 + (first + count) as f32 * term.char_height() as f32
     }
 
     fn col_x(&self, term: &vte::Terminal, col: i64) -> f32 {
@@ -441,18 +475,24 @@ impl GapView {
             .collect()
     }
 
+    /// Inline links as drawn: each label's row, column and width in cells
+    /// (after the row closes up), and the cuts per row.
+    fn collapsed(&self) -> (Vec<(CodeRef, Label)>, Cuts) {
+        let links = self.inline_links();
+        let input: Vec<(Vec<Span>, i64)> = links.iter().map(|(c, spans)| (spans.clone(), cells(&link_label(c)))).collect();
+        let (labels, cuts) = collapse(&input);
+        (links.into_iter().map(|(c, _)| c).zip(labels).collect(), cuts)
+    }
+
     fn link_at(&self, x: f32, y: f32) -> Option<CodeRef> {
         if self.imp().held.get() {
             return None;
         }
         let term = self.imp().term.borrow().clone()?;
         let ch = term.char_height() as f32;
-        self.inline_links().into_iter().find_map(|(code, spans)| {
-            let label = link_label(&code);
-            let first = spans.first()?;
-            let width = (cells(&label) + 1).min(spans.iter().map(|s| s.2 - s.1).sum());
-            let (x0, y0) = (self.col_x(&term, first.1), self.row_top(&term, first.0));
-            let x1 = self.col_x(&term, first.1 + width);
+        self.collapsed().0.into_iter().find_map(|(code, (row, col, width))| {
+            let (x0, y0) = (self.col_x(&term, col), self.row_top(&term, row));
+            let x1 = self.col_x(&term, col + width + 1);
             (x >= x0 && x < x1 && y >= y0 && y < y0 + ch).then_some(code)
         })
     }
@@ -476,40 +516,58 @@ impl GapView {
         self.queue_draw();
     }
 
-    /// Code links inside sentences: the marker's cells are covered and a short
-    /// underlined label is drawn at its start.
+    /// Code links inside sentences: the marker's cells are covered, a short
+    /// underlined label is drawn in its place, and the rest of the row is
+    /// drawn moved left to close up the marker's leftover width.
     fn draw_links(&self, snapshot: &gtk::Snapshot) {
         if self.imp().held.get() {
             return;
         }
         let Some(term) = self.imp().term.borrow().clone() else { return };
-        let links = self.inline_links();
-        if links.is_empty() {
+        let Some(child) = self.imp().child.borrow().clone() else { return };
+        let (labels, cuts) = self.collapsed();
+        if labels.is_empty() {
             return;
         }
         let ch = term.char_height() as f32;
+        let cw = term.char_width() as f32;
+        let width = self.width() as f32;
         let bg = self.background();
+        let origin = term.compute_point(self, &graphene::Point::new(0.0, 0.0)).unwrap_or(graphene::Point::new(0.0, 0.0));
+        #[allow(deprecated)]
+        let pad = term.style_context().padding();
+        for (row, row_cuts) in &cuts {
+            let y = self.row_top(&term, *row);
+            let unshifted = origin.y() + pad.top() as f32 + *row as f32 * ch;
+            let x0 = self.col_x(&term, row_cuts[0].0);
+            snapshot.append_color(&bg, &graphene::Rect::new(x0, y, width - x0, ch));
+            let mut removed = 0;
+            for (k, (c0, c1, keep)) in row_cuts.iter().enumerate() {
+                removed += c1 - c0 - keep;
+                let end = row_cuts.get(k + 1).map_or(term.column_count(), |n| n.0);
+                let dx = removed as f32 * cw;
+                let (from, to) = (self.col_x(&term, *c1) - dx, self.col_x(&term, end) - dx);
+                if to <= from {
+                    continue;
+                }
+                snapshot.save();
+                snapshot.push_clip(&graphene::Rect::new(from, y, to - from, ch));
+                snapshot.translate(&graphene::Point::new(-dx, y - unshifted));
+                self.snapshot_child(&child, snapshot);
+                snapshot.pop();
+                snapshot.restore();
+            }
+        }
         let link = gdk::RGBA::parse("#7aa6da").unwrap_or(gdk::RGBA::BLUE);
         let mut font = term.font().unwrap_or_else(|| gtk::pango::FontDescription::from_string("Monospace 11"));
         let size = font.size() as f64 * term.font_scale();
         font.set_size(size as i32);
         let hover = self.imp().hover.borrow().clone();
-        for (code, spans) in links {
-            for (row, c0, c1) in &spans {
-                let y = self.row_top(&term, *row);
-                let x0 = self.col_x(&term, *c0);
-                let x1 = self.col_x(&term, *c1);
-                snapshot.append_color(&bg, &graphene::Rect::new(x0, y, x1 - x0, ch));
-            }
-            let Some(first) = spans.first() else { continue };
-            let room: i64 = spans.iter().map(|s| s.2 - s.1).sum();
-            let mut label = link_label(&code);
-            if cells(&label) > room {
-                label = label.chars().take(room.max(1) as usize).collect();
-            }
+        for (code, (row, col, cells_wide)) in labels {
+            let label: String = link_label(&code).chars().take(cells_wide.max(1) as usize).collect();
             let layout = self.create_pango_layout(Some(&label));
             layout.set_font_description(Some(&font));
-            let (x, y) = (self.col_x(&term, first.1), self.row_top(&term, first.0));
+            let (x, y) = (self.col_x(&term, col), self.row_top(&term, row));
             let (_, logical) = layout.pixel_extents();
             snapshot.save();
             snapshot.translate(&graphene::Point::new(x, y + (ch - logical.height() as f32) / 2.0));
@@ -538,7 +596,12 @@ impl GapView {
     /// videos that are on screen.
     fn rescan(&self) {
         let Some(term) = self.imp().term.borrow().clone() else { return };
-        let found = find_markers(&visible_rows(&term));
+        let rows = visible_rows(&term);
+        let found = find_markers(&rows);
+        let blank = blank_run(&rows, found.iter().map(|m| m.row).max());
+        if self.imp().blank.replace(blank) != blank {
+            self.queue_allocate();
+        }
         if *self.imp().markers.borrow() != found {
             self.imp().markers.replace(found);
             self.queue_allocate();
@@ -688,6 +751,7 @@ impl GapView {
     /// Where each on-screen item goes, top to bottom, with the gaps it opens.
     /// An entry marked more than once shows at its newest (lowest) marker.
     fn place(&self) -> Vec<Placed> {
+        self.imp().down.set(0.0);
         if self.imp().held.get() {
             return Vec::new();
         }
@@ -723,7 +787,10 @@ impl GapView {
                 })
             })
             .collect();
-        let mut shift: f32 = placed.iter().map(|p| p.height).sum();
+        let total: f32 = placed.iter().map(|p| p.height).sum();
+        let down = downward(total, self.imp().blank.get().1 as f32 * ch);
+        self.imp().down.set(down);
+        let mut shift = total - down;
         for p in placed.iter_mut() {
             p.gap_top = p.y - shift;
             p.rect = graphene::Rect::new(p.rect.x(), p.gap_top + PAD, p.rect.width(), p.rect.height());
@@ -731,6 +798,67 @@ impl GapView {
         }
         placed
     }
+}
+
+/// Where an inline link's label goes: row, column, width in cells.
+pub type Label = (i64, i64, i64);
+/// Per row, left to right: the marker cells cut (from, to) and how many of
+/// them stay for the label.
+pub type Cuts = std::collections::BTreeMap<i64, Vec<(i64, i64, i64)>>;
+
+/// Close up inline links: each marker (spans, label width) keeps room for its
+/// label in its first piece (or its widest, if the label doesn't fit there)
+/// and gives up every other cell; text after a cut moves left by what the
+/// cuts before it on the row gave up.
+pub fn collapse(links: &[(Vec<Span>, i64)]) -> (Vec<Label>, Cuts) {
+    let mut cuts = Cuts::new();
+    let mut at = Vec::new();
+    for (spans, label) in links {
+        let width = |s: &Span| s.2 - s.1;
+        let home = match spans.first() {
+            Some(f) if width(f) >= *label => 0,
+            _ => (0..spans.len()).max_by_key(|&i| width(&spans[i])).unwrap_or(0),
+        };
+        for (i, s) in spans.iter().enumerate() {
+            let keep = if i == home { (*label).min(width(s)) } else { 0 };
+            cuts.entry(s.0).or_default().push((s.1, s.2, keep));
+        }
+        at.push(spans.get(home).map(|s| (s.0, s.1, (*label).min(width(s)))));
+    }
+    for row in cuts.values_mut() {
+        row.sort();
+    }
+    let labels = at
+        .into_iter()
+        .map(|a| {
+            let (row, col, w) = a.unwrap_or((0, 0, 0));
+            let before: i64 = cuts.get(&row).into_iter().flatten().filter(|c| c.1 <= col).map(|c| c.1 - c.0 - c.2).sum();
+            (row, col - before, w)
+        })
+        .collect();
+    (labels, cuts)
+}
+
+/// The longest run of empty rows after `after` (the space above the prompt
+/// box, not a blank line between paragraphs): (first row, how many).
+pub fn blank_run(rows: &[String], after: Option<i64>) -> (i64, i64) {
+    let Some(after) = after else { return (0, 0) };
+    let mut best = (rows.len() as i64, 0);
+    let mut row = (after + 1).max(0) as usize;
+    while row < rows.len() {
+        let count = rows[row..].iter().take_while(|r| r.trim().is_empty()).count();
+        if count as i64 > best.1 {
+            best = (row as i64, count as i64);
+        }
+        row += count.max(1);
+    }
+    best
+}
+
+/// How far the gaps push everything down: into the empty rows under the
+/// last text, up to their total height; the rest shifts the text above up.
+fn downward(total: f32, room: f32) -> f32 {
+    total.min(room).max(0.0)
 }
 
 /// The short text an inline code link shows: the file name and its lines.
@@ -745,6 +873,36 @@ fn link_label(code: &CodeRef) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn blank_run_after_marker() {
+        let rows: Vec<String> = ["a", "marker", "b", "", "c", "", "", "", "prompt"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(blank_run(&rows, Some(1)), (5, 3));
+        assert_eq!(blank_run(&rows, None), (0, 0));
+        assert_eq!(blank_run(&rows[..3], Some(1)), (3, 0));
+        assert_eq!(blank_run(&rows[..4], Some(1)), (3, 1));
+    }
+
+
+    #[test]
+    fn inline_links_close_up() {
+        let (labels, cuts) = collapse(&[(vec![(3, 10, 40)], 12), (vec![(3, 50, 70)], 8)]);
+        assert_eq!(labels, vec![(3, 10, 12), (3, 32, 8)]);
+        assert_eq!(cuts[&3], vec![(10, 40, 12), (50, 70, 8)]);
+        let (labels, cuts) = collapse(&[(vec![(5, 75, 80), (6, 0, 20)], 12)]);
+        assert_eq!(labels, vec![(6, 0, 12)]);
+        assert_eq!(cuts[&5], vec![(75, 80, 0)]);
+        assert_eq!(cuts[&6], vec![(0, 20, 12)]);
+    }
+
+
+    #[test]
+    fn gaps_use_empty_rows_first() {
+        assert_eq!(downward(300.0, 500.0), 300.0);
+        assert_eq!(downward(300.0, 120.0), 120.0);
+        assert_eq!(downward(300.0, -20.0), 0.0);
+    }
+
     use super::*;
 
     fn rows(r: &[&str]) -> Vec<String> {
