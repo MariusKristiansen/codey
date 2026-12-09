@@ -194,12 +194,33 @@ fn slug(title: &str) -> String {
 /// A Markdown file as a page of its own, so its links resolve against its
 /// address and `#heading` links scroll within it, as on GitHub.
 fn markdown_page(text: &str) -> String {
-    use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
+    use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
     let events: Vec<Event> = Parser::new_ext(text, Options::all()).collect();
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(events.len());
+    let mut skip_to = 0;
     for (i, event) in events.iter().enumerate() {
+        if i < skip_to {
+            continue;
+        }
         match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) => {
+                let end = events[i..].iter().position(|e| matches!(e, Event::End(TagEnd::CodeBlock))).map_or(events.len(), |p| i + p);
+                let code: String = events[i + 1..end]
+                    .iter()
+                    .filter_map(|e| match e {
+                        Event::Text(t) => Some(t.as_ref()),
+                        _ => None,
+                    })
+                    .collect();
+                match crate::highlight::snippet(lang, &code) {
+                    Some(html) => {
+                        out.push(Event::Html(CowStr::from(format!("<pre><code>{html}</code></pre>\n"))));
+                        skip_to = end + 1;
+                    }
+                    None => out.push(event.clone()),
+                }
+            }
             Event::Start(Tag::Heading { level, id: None, classes, attrs }) => {
                 let title: String = events[i + 1..]
                     .iter()
@@ -218,7 +239,7 @@ fn markdown_page(text: &str) -> String {
             e => out.push(e.clone()),
         }
     }
-    let mut html = format!("<!doctype html><meta charset=utf-8><style>{MARKDOWN_STYLE}</style>");
+    let mut html = format!("<!doctype html><meta charset=utf-8><style>{MARKDOWN_STYLE}\n{}</style>", crate::highlight::css());
     pulldown_cmark::html::push_html(&mut html, out.into_iter());
     html
 }

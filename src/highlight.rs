@@ -73,6 +73,28 @@ pub fn highlight(path: &Path, text: &str) -> Option<(String, String)> {
     Some((syntax.name.clone(), html.finalize()))
 }
 
+/// A fenced code block in Markdown, by its info string's language (`rust`,
+/// `cs`, `sh`, …), as classed HTML; None for an unknown language.
+pub fn snippet(lang: &str, code: &str) -> Option<String> {
+    let lang = lang.split([' ', ',', '{']).next()?.trim().to_ascii_lowercase();
+    if lang.is_empty() || code.len() > MAX_BYTES {
+        return None;
+    }
+    let set = syntaxes();
+    let token = match lang.as_str() {
+        "csharp" | "c#" => "cs",
+        "shell" | "console" | "zsh" => "bash",
+        "jsonc" | "json5" => "json",
+        l => alias(l).unwrap_or(l),
+    };
+    let syntax = set.find_syntax_by_token(token).filter(|s| s.name != "Plain Text")?;
+    let mut html = ClassedHTMLGenerator::new_with_class_style(syntax, set, STYLE);
+    for line in LinesWithEndings::from(code) {
+        html.parse_html_for_line_which_includes_newline(line).ok()?;
+    }
+    Some(html.finalize())
+}
+
 /// Lines `from..=to` (1-based) of `text` as Pango markup in the dark theme's
 /// colours, for GTK labels. Plain escaped text when there is no grammar.
 pub fn pango_lines(path: &Path, text: &str, from: usize, to: usize) -> Vec<String> {
@@ -237,6 +259,14 @@ pub fn patch(patch: &str) -> Vec<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenced_snippets_by_language() {
+        assert!(snippet("rust", "fn main() {}\n").is_some_and(|h| h.contains("hl-")));
+        assert!(snippet("csharp", "var x = 1;\n").is_some());
+        assert!(snippet("not-a-language", "x\n").is_none());
+        assert!(snippet("", "x\n").is_none());
+    }
 
     #[test]
     fn common_languages_are_found() {
