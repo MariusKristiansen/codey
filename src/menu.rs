@@ -38,6 +38,12 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 .codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
+.codey-shell { background-color: #282c34; }
+.codey-shell-head { min-height: 40px; padding: 0 6px 0 12px; background-color: #323232; color: #f0f0f0; border-bottom: 1px solid #1f1f1f; }
+.codey-shell-title { font-weight: 700; }
+.codey-shell-folder { margin: 0 6px 0 8px; color: #a8a8a8; }
+.codey-shell-button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 6px; color: #f0f0f0; }
+.codey-shell-button.codey-shell-on { background-color: rgba(255,255,255,.15); }
 ";
 
 pub const TAB_WIDTH: i32 = 200;

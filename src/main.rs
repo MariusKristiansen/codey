@@ -13,6 +13,7 @@ mod mcp;
 mod menu;
 mod pane;
 mod search;
+mod shell;
 mod stage;
 mod state;
 
@@ -70,6 +71,7 @@ struct Tab {
     panel_buttons: Vec<(float::Panel, gtk::Button)>,
     diff: diff::DiffState,
     files: files::FilesState,
+    shell: shell::ShellState,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -113,7 +115,7 @@ struct App {
     runtime_findings: RefCell<Vec<doctor::Finding>>,
 }
 
-fn shell() -> String {
+pub(crate) fn shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())
 }
 
@@ -314,13 +316,7 @@ impl App {
         self.spawn(tab);
     }
 
-    fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
-        let win = self.active_win().expect("codey has a window");
-        self.open_tab_in(&win, record, select)
-    }
-
-    fn open_tab_in(self: &Rc<Self>, win: &Rc<Win>, record: TabRecord, select: bool) -> Rc<Tab> {
-        let term = vte::Terminal::new();
+    fn style_term(&self, term: &vte::Terminal) {
         term.set_font(Some(&gtk::pango::FontDescription::from_string(
             &self.config.font,
         )));
@@ -339,6 +335,16 @@ impl App {
             Some(&rgba("#282c34")),
             &palette_refs,
         );
+    }
+
+    fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
+        let win = self.active_win().expect("codey has a window");
+        self.open_tab_in(&win, record, select)
+    }
+
+    fn open_tab_in(self: &Rc<Self>, win: &Rc<Win>, record: TabRecord, select: bool) -> Rc<Tab> {
+        let term = vte::Terminal::new();
+        self.style_term(&term);
 
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -363,6 +369,7 @@ impl App {
                 let (icon, tip) = match panel {
                     float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
                     float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
+                    float::Panel::Terminal => ("utilities-terminal-symbolic", "Terminal (Ctrl+`)"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
@@ -390,6 +397,7 @@ impl App {
             panel_buttons: panel_buttons.clone(),
             diff: diff::DiffState::default(),
             files: files::FilesState::default(),
+            shell: shell::ShellState::default(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -896,6 +904,7 @@ impl App {
         self.font_scale.set(scale);
         for t in self.tabs.borrow().iter() {
             t.term.set_font_scale(scale);
+            self.shell_zoom(t, scale);
         }
     }
 }
@@ -983,6 +992,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
     gapp.set_accels_for_action("win.toggle-diff", &["<Ctrl><Shift>d"]);
     gapp.set_accels_for_action("win.toggle-files", &["<Ctrl><Shift>e"]);
+    gapp.set_accels_for_action("win.toggle-terminal", &["<Ctrl>grave"]);
     gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
     gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
     gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
@@ -1236,6 +1246,11 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Stage);
+        }
+    });
+    add_action(app, &window, "toggle-terminal", |app| {
+        if let Some(t) = app.current_tab() {
+            app.toggle_panel(&t, float::Panel::Terminal);
         }
     });
     add_action(app, &window, "toggle-files", |app| {

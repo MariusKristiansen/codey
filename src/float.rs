@@ -18,15 +18,17 @@ const TOAST_WIDTH: i32 = 360;
 pub enum Panel {
     Stage,
     Files,
+    Terminal,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 2] = [Panel::Stage, Panel::Files];
+    pub const ALL: [Panel; 3] = [Panel::Stage, Panel::Files, Panel::Terminal];
 
     pub fn name(self) -> &'static str {
         match self {
             Panel::Stage => "stage",
             Panel::Files => "files",
+            Panel::Terminal => "terminal",
         }
     }
 
@@ -77,10 +79,11 @@ pub fn install_page(file: &str, html: &str) -> String {
 
 pub type OnMessage = fn(&Rc<App>, &Rc<Tab>, &Value);
 
-pub(crate) fn panel_mode(tab: &Tab, panel: Panel, mode: &str) {
+pub(crate) fn panel_mode(app: &App, tab: &Tab, panel: Panel, mode: &str) {
     match panel {
         Panel::Stage => crate::pane::stage_mode(tab, mode),
         Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
+        Panel::Terminal => app.shell_mode(tab, mode),
     }
 }
 
@@ -198,7 +201,7 @@ impl App {
     }
 
     fn panel_hidden(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
-        panel_mode(tab, panel, "hidden");
+        panel_mode(self, tab, panel, "hidden");
         if panel == Panel::Files {
             self.diff_shown(tab, false);
         }
@@ -206,13 +209,13 @@ impl App {
     }
 
     fn panel_showing(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, mode: &str) {
-        panel_mode(tab, panel, mode);
+        panel_mode(self, tab, panel, mode);
         match panel {
             Panel::Files => {
                 self.files_refresh(tab);
                 self.diff_shown(tab, true);
             }
-            Panel::Stage => {}
+            Panel::Stage | Panel::Terminal => {}
         }
         self.sync_strip(tab);
     }
@@ -230,6 +233,7 @@ impl App {
         match panel {
             Panel::Stage => self.ensure_web(tab).upcast(),
             Panel::Files => self.ensure_files(tab).upcast(),
+            Panel::Terminal => self.ensure_shell(tab).upcast(),
         }
     }
 
