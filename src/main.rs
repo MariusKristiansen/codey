@@ -15,6 +15,7 @@ mod ipc;
 mod mcp;
 mod menu;
 mod pane;
+mod record;
 mod search;
 mod shell;
 mod stage;
@@ -107,6 +108,7 @@ struct App {
     stage_uri: String,
     files_uri: String,
     socket: RefCell<Option<gio::SocketService>>,
+    recorder: RefCell<Option<record::Recorder>>,
     web_session: RefCell<Option<webkit::NetworkSession>>,
     pending_asks: RefCell<HashMap<u64, pane::PendingAsk>>,
     ask_seq: Cell<u64>,
@@ -982,6 +984,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         stage_uri: pane::install_stage_page(),
         files_uri: files::install_page(),
         socket: RefCell::new(None),
+        recorder: RefCell::new(None),
         web_session: RefCell::new(None),
         pending_asks: RefCell::new(HashMap::new()),
         ask_seq: Cell::new(0),

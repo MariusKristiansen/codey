@@ -225,7 +225,7 @@ fn handle(mut stream: TcpStream, model: Arc<Mutex<Model>>) {
     send("message_stop", json!({ "type": "message_stop" }));
 }
 
-fn state_dir() -> PathBuf {
+pub fn state_dir() -> PathBuf {
     std::env::var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(crate::state::home_dir()).join(".local/state"))
@@ -357,6 +357,14 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>) -> Re
             return Ok(());
         }
     }
+    if let Some(rec) = step["record"].as_str() {
+        if rec == "stop" {
+            ipc(json!({ "cmd": "record-stop" }))?;
+        } else {
+            ipc(json!({ "cmd": "record", "path": expand(rec, Path::new(".")), "fps": step["fps"].as_u64().unwrap_or(30) }))?;
+        }
+        return Ok(());
+    }
     if step["cursor"] == "hide" {
         ipc(json!({ "cmd": "cursor", "op": "hide" }))?;
         return Ok(());
@@ -457,12 +465,23 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     wait_for(&uid, "Claude Code to start", Duration::from_secs(60), |t| t["hooks"] == true)?;
     std::thread::sleep(Duration::from_secs_f64(scene["settle"].as_f64().unwrap_or(1.0)));
 
-    for (i, step) in scene["steps"].as_array().into_iter().flatten().enumerate() {
+    let recording = scene["record"].as_str().map(|r| expand(r, &base));
+    if let Some(path) = &recording {
+        crate::ipc::request_tab(&uid, json!({ "cmd": "record", "path": path, "fps": scene["fps"].as_u64().unwrap_or(30) }))?;
+    }
+    let played = scene["steps"].as_array().into_iter().flatten().enumerate().try_for_each(|(i, step)| {
         if verbose {
             eprintln!("codey demo: step {}: {step}", i + 1);
         }
-        run_step(step, &uid, &cwd, &model).map_err(|e| format!("step {}: {e}", i + 1))?;
+        run_step(step, &uid, &cwd, &model).map_err(|e| format!("step {}: {e}", i + 1))
+    });
+    if recording.is_some() {
+        let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "record-stop" }))?;
+        if verbose {
+            eprintln!("codey demo: {}", reply["result"].as_str().or(reply["error"].as_str()).unwrap_or_default());
+        }
     }
+    played?;
     Ok(format!("scene played in tab {uid}"))
 }
 

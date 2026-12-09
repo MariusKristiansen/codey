@@ -55,6 +55,13 @@ fn reply_later(conn: gio::SocketConnection, reply: Value) {
     glib::spawn_future_local(send(conn, reply));
 }
 
+fn done_json(res: Result<String, String>) -> Value {
+    match res {
+        Ok(r) => json!({ "ok": true, "result": r }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
 /// Render the window (and each open popover, as `<name>-popoverN.png`) to
 /// PNGs. A widget waiting for a new size renders empty, as do all above it
 /// (a web page resizing, say); the caller tries again on a later frame.
@@ -371,15 +378,23 @@ impl App {
                 });
                 None
             }
+            "record" => {
+                let conn = conn.clone();
+                let fps = req["fps"].as_u64().unwrap_or(30).clamp(1, 60) as u32;
+                self.record_start(req["path"].as_str().unwrap_or_default(), fps, move |res| reply_later(conn, done_json(res)));
+                None
+            }
+            "record-stop" => {
+                let conn = conn.clone();
+                self.record_stop(move |res| reply_later(conn, done_json(res)));
+                None
+            }
             "cursor" => {
                 let conn = conn.clone();
                 let op = req["op"].as_str().unwrap_or("move").to_string();
                 let ms = req["ms"].as_u64().unwrap_or(700);
                 self.pointer(&tab, &op, &req["target"], ms, move |res| {
-                    reply_later(conn, match res {
-                        Ok(r) => json!({ "ok": true, "result": r }),
-                        Err(e) => json!({ "ok": false, "error": e }),
-                    });
+                    reply_later(conn, done_json(res));
                 });
                 None
             }

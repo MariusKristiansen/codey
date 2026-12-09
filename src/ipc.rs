@@ -80,7 +80,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
-const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug type <text> | codey debug cursor move|click|hide [<target json>] [ms] | codey debug shot <png> | codey debug action <name>";
+const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug type <text> | codey debug cursor move|click|hide [<target json>] [ms] | codey debug record <file.mp4> [fps] | codey debug record stop | codey debug shot <png> | codey debug action <name>";
 
 /// `file:12` → (`file`, Some(12)), when the file doesn't itself end that way.
 pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Option<&str>) -> Value {
@@ -237,6 +237,14 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 "screen" => json!({ "cmd": "debug-screen" }),
                 "feed" => json!({ "cmd": "debug-feed", "text": args[2..].join(" ") }),
                 "type" => json!({ "cmd": "debug-type", "text": args[2..].join(" ") }),
+                "record" => match args.get(2).map(String::as_str) {
+                    Some("stop") => json!({ "cmd": "record-stop" }),
+                    Some(file) => {
+                        let path = std::path::absolute(file).map_err(|e| e.to_string())?;
+                        json!({ "cmd": "record", "path": path.to_string_lossy(), "fps": args.get(3).and_then(|f| f.parse::<u64>().ok()).unwrap_or(30) })
+                    }
+                    None => return Err(usage()),
+                },
                 "cursor" => {
                     let target: Value = match args.get(3) {
                         Some(t) => serde_json::from_str(t).map_err(|e| format!("target: {e}"))?,
