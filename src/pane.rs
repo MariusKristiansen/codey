@@ -346,6 +346,11 @@ impl App {
                 tab.term.feed(text.as_bytes());
                 Some(json!({ "ok": true, "result": "fed" }))
             }
+            "debug-type" => {
+                let text = req["text"].as_str().unwrap_or_default().replace("\\n", "\r");
+                tab.term.feed_child(text.as_bytes());
+                Some(json!({ "ok": true, "result": "typed" }))
+            }
             "debug-screen" => {
                 let text = tab
                     .term
