@@ -26,10 +26,8 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache
 #[derive(Default)]
 pub struct FilesState {
     pub page: RefCell<Option<Rc<PanelPage>>>,
-    pub chosen: RefCell<Option<String>>,
-    extra: RefCell<Vec<String>>,
+    pub extra: RefCell<Vec<String>>,
     roots: RefCell<Vec<PathBuf>>,
-    pub shown: RefCell<Option<String>>,
     changes: Cell<bool>,
     running: Cell<bool>,
     again: Cell<bool>,
@@ -69,47 +67,51 @@ fn walk(root: &Path) -> (Vec<String>, bool) {
     (out, false)
 }
 
-/// The roots to pick from, and the chosen root's files with git status codes.
-fn tree(cwd: &str, edited: &[String], extra: &[String], chosen: Option<String>) -> Value {
-    let mut roots = crate::diff::known_repos(cwd, edited);
-    let in_repo = roots.iter().any(|r| Path::new(cwd).starts_with(r));
-    if !in_repo && Path::new(cwd).is_dir() {
-        roots.push(cwd.to_string());
-    }
-    for r in extra {
-        if !roots.contains(r) && Path::new(r).is_dir() {
-            roots.push(r.clone());
+/// Every folder the tab works in: the tab's own (its repository, or the
+/// folder itself outside one) first, then the other repositories Claude
+/// edited in and folders opened from outside them, by name.
+pub(crate) fn all_roots(cwd: &str, edited: &[String], extra: &[String]) -> Vec<String> {
+    let own = crate::diff::root_of(Path::new(cwd)).unwrap_or_else(|| cwd.to_string());
+    let mut others: Vec<String> = crate::diff::known_repos(cwd, edited).into_iter().chain(extra.iter().cloned()).collect();
+    let name = |r: &String| Path::new(r).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    others.sort_by_key(|r| (name(r), r.clone()));
+    let mut roots = Vec::new();
+    for r in std::iter::once(own).chain(others) {
+        if !roots.contains(&r) && Path::new(&r).is_dir() {
+            roots.push(r);
         }
     }
-    let Some(root) = chosen.filter(|c| roots.contains(c)).or_else(|| roots.first().cloned()) else {
+    roots
+}
+
+/// Each root's files with git status codes.
+fn tree(cwd: &str, edited: &[String], extra: &[String]) -> Value {
+    let roots = all_roots(cwd, edited, extra);
+    if roots.is_empty() {
         return json!({ "error": "the tab's folder is gone" });
-    };
-    let dir = Path::new(&root);
-    let (files, truncated, status) = match crate::diff::tracked_files(dir) {
-        Some(list) => {
-            let files: Vec<String> = list.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect();
-            let mut status = serde_json::Map::new();
-            for entry in crate::diff::git_status(dir).split('\0').filter(|e| e.len() > 3) {
-                let code = entry[..2].trim();
-                let code = if code == "??" { "A" } else { &code[..1] };
-                status.insert(entry[3..].to_string(), code.into());
+    }
+    let list = |root: &str| {
+        let dir = Path::new(root);
+        let (files, truncated, status) = match crate::diff::tracked_files(dir) {
+            Some(list) => {
+                let files: Vec<String> = list.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect();
+                let mut status = serde_json::Map::new();
+                for entry in crate::diff::git_status(dir).split('\0').filter(|e| e.len() > 3) {
+                    let code = entry[..2].trim();
+                    let code = if code == "??" { "A" } else { &code[..1] };
+                    status.insert(entry[3..].to_string(), code.into());
+                }
+                (files, false, status)
             }
-            (files, false, status)
-        }
-        None => {
-            let (files, truncated) = walk(dir);
-            (files, truncated, serde_json::Map::new())
-        }
+            None => {
+                let (files, truncated) = walk(dir);
+                (files, truncated, serde_json::Map::new())
+            }
+        };
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.to_string());
+        json!({ "root": root, "name": name, "files": files, "status": status, "truncated": truncated })
     };
-    let name = |r: &str| Path::new(r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| r.to_string());
-    json!({
-        "roots": roots.iter().map(|r| json!({ "root": r, "name": name(r) })).collect::<Vec<_>>(),
-        "root": root,
-        "name": name(&root),
-        "files": files,
-        "status": status,
-        "truncated": truncated,
-    })
+    json!({ "roots": roots.iter().map(|r| list(r)).collect::<Vec<_>>() })
 }
 
 fn mime(ext: &str) -> Option<&'static str> {
@@ -310,15 +312,12 @@ impl App {
             let r = tab.record.borrow();
             (r.cwd.clone(), r.repos.clone())
         };
-        let mut roots = crate::diff::known_repos(&cwd, &edited);
-        roots.push(cwd);
-        roots.extend(tab.files.extra.borrow().iter().cloned());
+        let roots = all_roots(&cwd, &edited, &tab.files.extra.borrow());
         let root = root_for(&path, &roots);
         if !roots.contains(&root) {
             tab.files.extra.borrow_mut().push(root.clone());
         }
         let rel = path.strip_prefix(&root).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        tab.files.chosen.replace(Some(root.clone()));
         self.ensure_files(tab);
         if !self.panel_visible(tab, Panel::Files) {
             self.open_slide(tab, Panel::Files, true, false);
@@ -435,11 +434,6 @@ impl App {
                 self.files_refresh(tab);
                 self.diff_reset(tab, false);
             }
-            "root" => {
-                tab.files.chosen.replace(msg["root"].as_str().map(str::to_string));
-                self.files_refresh(tab);
-                self.diff_reset(tab, false);
-            }
             "refresh" => {
                 self.files_refresh(tab);
                 self.diff_reset(tab, true);
@@ -462,7 +456,15 @@ impl App {
                 let (root, rel) = (root.to_string(), rel.to_string());
                 let weak_tab = Rc::downgrade(tab);
                 glib::spawn_future_local(async move {
-                    let Ok(data) = gio::spawn_blocking(move || preview(&root, &rel)).await else { return };
+                    let Ok(mut data) = gio::spawn_blocking({
+                        let root = root.clone();
+                        move || preview(&root, &rel)
+                    })
+                    .await
+                    else {
+                        return;
+                    };
+                    data["root"] = root.into();
                     if let Some(tab) = weak_tab.upgrade() {
                         files_js(&tab, &format!("codey.preview({data})"));
                     }
@@ -472,7 +474,7 @@ impl App {
         }
     }
 
-    /// Re-lists the chosen root while the panel is open.
+    /// Re-lists the roots while the panel is open.
     pub(crate) fn files_refresh(self: &Rc<Self>, tab: &Rc<Tab>) {
         if !self.panel_visible(tab, Panel::Files) || tab.files.page.borrow().is_none() {
             return;
@@ -485,25 +487,24 @@ impl App {
             let r = tab.record.borrow();
             (r.cwd.clone(), r.repos.clone())
         };
-        let chosen = tab.files.chosen.borrow().clone();
         let extra = tab.files.extra.borrow().clone();
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
         glib::spawn_future_local(async move {
-            let data = gio::spawn_blocking(move || tree(&cwd, &edited, &extra, chosen)).await;
+            let data = gio::spawn_blocking(move || tree(&cwd, &edited, &extra)).await;
             let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
             tab.files.running.set(false);
             if let Ok(data) = data {
-                let root = data["root"].as_str().map(str::to_string);
-                *tab.files.roots.borrow_mut() = data["roots"]
+                let roots: Vec<PathBuf> = data["roots"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|r| r["root"].as_str().and_then(|r| Path::new(r).canonicalize().ok()))
                     .collect();
+                let changed = *tab.files.roots.borrow() != roots;
+                *tab.files.roots.borrow_mut() = roots;
                 files_js(&tab, &format!("codey.tree({data})"));
-                if *tab.files.shown.borrow() != root {
-                    tab.files.shown.replace(root);
+                if changed {
                     app.diff_reset(&tab, false);
                 }
             }

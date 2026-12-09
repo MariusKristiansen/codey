@@ -37,7 +37,15 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .seg button:disabled { opacity: .45; cursor: default; }
 .seg .count { margin-left: 4px; color: var(--dim); }
 .sidebar { display: flex; gap: 6px; align-items: center; margin: 6px 6px 0; }
-.sidebar .seg { width: 100%; } .sidebar .seg button { flex: 1; padding: 3px 6px; }
+.sidebar .seg { flex: 1 1 auto; min-width: 0; } .sidebar .seg button { flex: 1; padding: 3px 6px; }
+.tool { flex: 0 0 auto; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--dim); cursor: pointer; display: inline-grid; place-items: center; }
+.tool:hover { background: var(--sel); color: var(--fg); }
+.tool::before { content: ""; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--icon) center / 16px 16px no-repeat; }
+.i-collapse { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='11' height='11' rx='2'/%3E%3Cpath d='M5.5 8h5'/%3E%3C/svg%3E"); }
+.i-expand { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='11' height='11' rx='2'/%3E%3Cpath d='M5.5 8h5M8 5.5v5'/%3E%3C/svg%3E"); }
+.i-locate { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='4.5'/%3E%3Ccircle cx='8' cy='8' r='1' fill='black'/%3E%3Cpath d='M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15'/%3E%3C/svg%3E"); }
+.row.top .nm { font-weight: 700; }
+.tree .summary { border-bottom: 0; padding-left: 26px; }
 .filter { flex: 0 0 auto; margin: 6px; padding: 5px 8px; font: 13px system-ui, sans-serif; background: var(--field); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; outline: none; }
 .filter:focus { border-color: var(--accent); }
 .summary { flex: 0 0 auto; padding: 2px 10px 6px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); display: flex; gap: 10px; flex-wrap: wrap; }
@@ -92,7 +100,6 @@ tr.meta td { color: var(--dim); font-style: italic; }
 <body>
 <header class="hb">
   <span class="hb-title" title="The folders this session works in, and what its branch changes">Files</span>
-  <select class="hb-pick" id="rootPick" hidden title="Folders this session works in, most recently edited first"></select>
   <span class="hb-sub" id="ttl"></span>
   <button class="hb-btn icon i-refresh" id="refreshBtn" title="List the files and work out the branch's base again"></button>
   <span class="hb-sep"></span>
@@ -104,11 +111,13 @@ tr.meta td { color: var(--dim); font-style: italic; }
     <div class="sidebar">
       <div class="seg" id="scopeSeg">
         <button id="allBtn" class="on" title="Every file (Ctrl+Shift+E)">All</button>
-        <button id="changesBtn" title="What the branch changes (Ctrl+Shift+D)">Changes<span class="count" id="changesCount"></span></button>
+        <button id="changesBtn" title="What the branches change (Ctrl+Shift+D)">Changes<span class="count" id="changesCount"></span></button>
       </div>
+      <button class="tool i-collapse" id="collapseBtn" title="Collapse all"></button>
+      <button class="tool i-expand" id="expandBtn" title="Expand all"></button>
+      <button class="tool i-locate" id="locateBtn" title="Show the open file in the tree"></button>
     </div>
     <input class="filter" id="filter" placeholder="Filter files…" autocomplete="off" spellcheck="false">
-    <div class="summary" id="summary" hidden></div>
     <div class="tree" id="tree"><div class="note">Loading…</div></div>
     <div class="grip" id="grip" title="Drag to resize; double-click to reset"></div>
   </div>
@@ -119,11 +128,17 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const $ = id => document.getElementById(id);
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, preview = null;
-  let frame = null, pending = null, line = null, end = null, note = null, anchor = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
+  let roots = null, treeError = null, root = null, open = new Set(), current = null, rendered = true, preview = null;
+  let frame = null, pending = null, line = null, end = null, note = null, anchor = null, scope = 'all', vmode = 'file', commitsOpen = new Set(), shown = null;
+  let diffs = new Map(), diffError = null, seenRoots = new Set();
 
-  const changes = () => diff && !diff.error && diff.selected === root ? diff : null;
-  const changed = path => changes()?.files.find(f => f.path === path) || null;
+  const rootOf = r => roots?.find(x => x.root === r) || null;
+  const changesOf = r => { const d = diffs.get(r); return d && !d.error ? d : null; };
+  const changes = () => changesOf(root);
+  const changed = (path, r = root) => changesOf(r)?.files.find(f => f.path === path) || null;
+  const allChanges = () => (roots || []).map(x => changesOf(x.root)).filter(Boolean);
+  const changeCount = () => allChanges().reduce((n, c) => n + c.files.length, 0);
+  const dirKey = (r, path) => `${r}\0${path}`;
 
   function unquote(p) {
     if (!p.startsWith('"')) return p;
@@ -165,32 +180,33 @@ tr.meta td { color: var(--dim); font-style: italic; }
     return out;
   }
 
-  function statusOf(path) {
-    const c = changes();
+  function statusOf(r, path) {
+    const c = changesOf(r);
     if (c) return c.files.find(f => f.path === path)?.status || '';
-    return data?.status?.[path] || '';
+    return rootOf(r)?.status?.[path] || '';
   }
 
-  function build(files) {
+  function build(r, files) {
     const top = { dirs: new Map(), files: [], changed: false };
     for (const p of files) {
-      const parts = p.split('/'), st = statusOf(p);
+      const parts = p.split('/'), st = statusOf(r, p);
       let node = top;
       for (let i = 0; i < parts.length - 1; i++) {
         if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [], changed: false });
         node = node.dirs.get(parts[i]);
         if (st) node.changed = true;
       }
-      node.files.push({ name: parts[parts.length - 1], path: p, st });
+      node.files.push({ name: parts[parts.length - 1], path: p, st, root: r });
+      if (st) top.changed = true;
     }
     return top;
   }
 
   function fileRow(f, depth, sub, counts) {
-    const row = el('div', 'row' + (f.path === current ? ' on' : ''));
+    const row = el('div', 'row' + (f.path === current && f.root === root ? ' on' : ''));
     row.style.paddingLeft = `${6 + depth * 14}px`;
     row.append(el('span', 'tw', ''));
-    const nm = el('span', 'nm', f.name); nm.title = f.path;
+    const nm = el('span', 'nm', f.name); nm.title = `${f.root}/${f.path}`;
     row.append(nm);
     row.append(el('span', 'sub', sub || ''));
     if (counts) {
@@ -200,21 +216,40 @@ tr.meta td { color: var(--dim); font-style: italic; }
       row.append(n);
     }
     if (f.st) row.append(el('span', 'st ' + f.st, f.st));
-    row.addEventListener('click', () => select(f.path));
+    row.addEventListener('click', () => select(f.root, f.path));
     return row;
   }
 
-  function renderNode(node, prefix, depth, out) {
+  function branchText(c) {
+    if (!c) return '';
+    return c.mode === 'uncommitted' ? `${c.branch} · uncommitted` : `${c.branch} vs ${c.base}`;
+  }
+
+  function rootRow(r, out) {
+    const isOpen = open.has(r.root), c = changesOf(r.root), d = diffs.get(r.root);
+    const row = el('div', 'row dir top');
+    row.style.paddingLeft = '6px';
+    row.append(el('span', 'tw', isOpen ? '▾' : '▸'), el('span', 'nm', r.name));
+    row.append(el('span', 'sub', branchText(c)));
+    row.title = r.root + (d?.error ? `\n${d.error}` : '');
+    if (scope === 'changes' && c) row.append(el('span', 'n', String(c.files.length)));
+    else if (r.tree?.changed || c?.files.length) row.append(el('span', 'st dot', '●'));
+    row.addEventListener('click', () => { isOpen ? open.delete(r.root) : open.add(r.root); renderTree(); });
+    out.append(row);
+    return isOpen;
+  }
+
+  function renderNode(r, node, prefix, depth, out) {
     const dirs = [...node.dirs.keys()].sort((a, b) => a.localeCompare(b));
     for (const name of dirs) {
-      const path = prefix + name, d = node.dirs.get(name), isOpen = open.has(path);
+      const path = prefix + name, d = node.dirs.get(name), key = dirKey(r, path), isOpen = open.has(key);
       const row = el('div', 'row dir');
       row.style.paddingLeft = `${6 + depth * 14}px`;
       row.append(el('span', 'tw', isOpen ? '▾' : '▸'), el('span', 'nm', name));
       if (d.changed) row.append(el('span', 'st dot', '●'));
-      row.addEventListener('click', () => { isOpen ? open.delete(path) : open.add(path); renderTree(); });
+      row.addEventListener('click', () => { isOpen ? open.delete(key) : open.add(key); renderTree(); });
       out.append(row);
-      if (isOpen) renderNode(d, path + '/', depth + 1, out);
+      if (isOpen) renderNode(r, d, path + '/', depth + 1, out);
     }
     for (const f of [...node.files].sort((a, b) => a.name.localeCompare(b.name))) out.append(fileRow(f, depth));
   }
@@ -223,12 +258,8 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const matches = (p, q) => { const l = p.toLowerCase(); return q.every(t => l.includes(t)); };
   const split = p => { const i = p.lastIndexOf('/'); return [p.slice(i + 1), i > 0 ? p.slice(0, i) : '']; };
 
-  function renderSummary() {
-    const box = $('summary'), c = changes();
-    box.hidden = scope !== 'changes' || !c;
-    if (box.hidden) return;
-    commitsOpen = box.querySelector('details')?.open ?? commitsOpen;
-    box.replaceChildren();
+  function summaryOf(r, c) {
+    const box = el('div', 'summary');
     const add = c.files.reduce((s, f) => s + f.add, 0), del = c.files.reduce((s, f) => s + f.del, 0);
     box.append(el('span', '', `${c.files.length} file${c.files.length === 1 ? '' : 's'}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
     if (c.truncated) box.append(el('span', '', 'diff cut at 4 MB'));
@@ -236,50 +267,66 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (c.mode === 'uncommitted') box.append(el('span', '', `uncommitted, against HEAD (${c.why})`));
     else if (c.commits.length) {
       const det = el('details');
-      det.open = commitsOpen;
-      det.addEventListener('toggle', () => { commitsOpen = det.open; });
+      det.open = commitsOpen.has(r);
+      det.addEventListener('toggle', () => { det.open ? commitsOpen.add(r) : commitsOpen.delete(r); });
       det.append(el('summary', '', `${c.commits.length} commit${c.commits.length === 1 ? '' : 's'} on the branch`));
       const ol = el('ol');
       for (const m of c.commits) ol.append(el('li', '', m));
       det.append(ol);
       box.append(det);
     } else box.append(el('span', '', 'no commits yet, uncommitted only'));
+    return box;
   }
 
   function renderScope() {
-    const c = changes();
+    const any = allChanges().length > 0;
     $('allBtn').classList.toggle('on', scope === 'all');
     $('changesBtn').classList.toggle('on', scope === 'changes');
-    $('changesBtn').disabled = !c && scope !== 'changes';
-    $('changesBtn').title = c ? 'What the branch changes (Ctrl+Shift+D)' : diff?.error ? `No changes to show: ${diff.error}` : 'What the branch changes (Ctrl+Shift+D)';
-    $('changesCount').textContent = c ? String(c.files.length) : '';
+    $('changesBtn').disabled = !any && scope !== 'changes';
+    $('changesBtn').title = any || !diffError ? 'What the branches change (Ctrl+Shift+D)' : `No changes to show: ${diffError}`;
+    $('changesCount').textContent = any ? String(changeCount()) : '';
   }
 
   function renderTree() {
     renderScope();
-    renderSummary();
     const box = $('tree'), scroll = box.scrollTop;
     box.replaceChildren();
-    const q = terms();
+    const q = terms(), many = (roots?.length || 0) > 1;
+    const where = (r, dir) => many ? [rootOf(r)?.name, dir].filter(Boolean).join('/') : dir;
+    if (!roots) { box.append(el('div', 'note', treeError || 'Loading…')); return; }
     if (scope === 'changes') {
-      const c = changes();
-      if (!c) { box.append(el('div', 'note', diff?.error ? `No changes to show: ${diff.error}.` : 'Loading…')); return; }
-      const hits = c.files.filter(f => matches(f.path, q));
-      for (const f of hits) { const [name, dir] = split(f.path); box.append(fileRow({ name, path: f.path, st: f.status }, 0, dir, f)); }
-      if (!c.files.length) box.append(el('div', 'note', c.mode === 'uncommitted' ? 'No uncommitted changes.' : 'No changes on this branch yet.'));
-      else if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
+      if (diffError) { box.append(el('div', 'note', `No changes to show: ${diffError}.`)); return; }
+      if (!diffs.size) { box.append(el('div', 'note', 'Loading…')); return; }
+      let hits = 0;
+      for (const r of roots) {
+        const c = changesOf(r.root), d = diffs.get(r.root);
+        if (!d) continue;
+        if (q.length) {
+          for (const f of (c?.files || []).filter(f => matches(f.path, q))) { const [name, dir] = split(f.path); box.append(fileRow({ name, path: f.path, st: f.status, root: r.root }, 0, where(r.root, dir), f)); hits++; }
+          continue;
+        }
+        if (!rootRow(r, box)) continue;
+        if (!c) { box.append(el('div', 'note', d.error)); continue; }
+        box.append(summaryOf(r.root, c));
+        for (const f of c.files) { const [name, dir] = split(f.path); box.append(fileRow({ name, path: f.path, st: f.status, root: r.root }, 1, dir, f)); }
+        if (!c.files.length) box.append(el('div', 'note', c.mode === 'uncommitted' ? 'No uncommitted changes.' : 'No changes on this branch yet.'));
+      }
+      if (q.length && !hits) box.append(el('div', 'note', 'No matching files.'));
       box.scrollTop = scroll;
       return;
     }
-    if (!data || data.error) { box.append(el('div', 'note', data ? data.error : 'Loading…')); return; }
     if (q.length) {
-      const hits = data.files.filter(p => matches(p, q));
-      for (const p of hits.slice(0, 400)) { const [name, dir] = split(p); box.append(fileRow({ name, path: p, st: statusOf(p) }, 0, dir)); }
+      const hits = roots.flatMap(r => (r.files || []).filter(p => matches(p, q)).map(p => [r.root, p]));
+      for (const [r, p] of hits.slice(0, 400)) { const [name, dir] = split(p); box.append(fileRow({ name, path: p, st: statusOf(r, p), root: r }, 0, where(r, dir))); }
       if (!hits.length) box.append(el('div', 'note', 'No matching files.'));
       if (hits.length > 400) box.append(el('div', 'note', `${hits.length - 400} more…`));
     } else {
-      renderNode(tree, '', 0, box);
-      if (data.truncated) box.append(el('div', 'note', 'Stopped listing at 20,000 files.'));
+      for (const r of roots) {
+        if (!rootRow(r, box)) continue;
+        if (r.error) { box.append(el('div', 'note', r.error)); continue; }
+        renderNode(r.root, r.tree, '', 1, box);
+        if (r.truncated) box.append(el('div', 'note', 'Stopped listing at 20,000 files.'));
+      }
     }
     box.scrollTop = scroll;
   }
@@ -291,9 +338,40 @@ tr.meta td { color: var(--dim); font-style: italic; }
     renderTree();
   }
 
-  function expandTo(path) {
+  function expandTo(r, path) {
+    open.add(r);
     const parts = path.split('/');
-    for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/'));
+    for (let i = 1; i < parts.length; i++) open.add(dirKey(r, parts.slice(0, i).join('/')));
+  }
+
+  function dirsOf(r) {
+    const out = [];
+    const walk = (node, prefix) => { for (const [name, d] of node.dirs) { out.push(dirKey(r.root, prefix + name)); walk(d, prefix + name + '/'); } };
+    if (r.tree) walk(r.tree, '');
+    return out;
+  }
+
+  function collapseAll() {
+    if (scope === 'changes' || $('filter').value.trim()) open = new Set();
+    else open = new Set([...open].filter(k => !k.includes('\0')));
+    renderTree();
+  }
+
+  function expandAll() {
+    for (const r of roots || []) {
+      open.add(r.root);
+      if (scope === 'all') for (const k of dirsOf(r)) open.add(k);
+    }
+    renderTree();
+  }
+
+  function revealCurrent() {
+    if (!current || !root) return;
+    if (scope === 'changes' && !changed(current)) setScope('all');
+    $('filter').value = '';
+    expandTo(root, current);
+    renderTree();
+    $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
   }
 
   let past = [], at = -1, travelling = false;
@@ -314,7 +392,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (i < 0 || i >= past.length) return;
     at = i;
     const e = past[i];
-    if (e.root !== root) { pending = { ...e, history: true }; post({ type: 'root', root: e.root }); return; }
+    if (!rootOf(e.root)) return;
     goTo(e);
   }
 
@@ -322,10 +400,10 @@ tr.meta td { color: var(--dim); font-style: italic; }
     pending = null;
     travelling = true;
     const samePage = e.path === current && e.vmode === vmode && frame?.isConnected && preview?.path === e.path && preview.kind === 'markdown' && rendered;
-    current = e.path; vmode = e.vmode; line = e.line || null; end = e.end || null; note = e.note || null; anchor = e.anchor || null;
+    root = e.root; current = e.path; vmode = e.vmode; line = e.line || null; end = e.end || null; note = e.note || null; anchor = e.anchor || null;
     if (anchor) rendered = true;
     if (scope === 'changes' && !changed(current)) setScope('all');
-    expandTo(current);
+    expandTo(root, current);
     renderTree();
     $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'nearest' });
     if (samePage && rendered) { frame.dataset.src = pageSrc(preview); frame.src = frame.dataset.src; }
@@ -333,7 +411,8 @@ tr.meta td { color: var(--dim); font-style: italic; }
     travelling = false;
   }
 
-  function select(path, mode) {
+  function select(r, path, mode) {
+    root = r;
     current = path;
     line = null;
     end = null;
@@ -342,7 +421,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     const f = changed(path);
     vmode = mode || (f && (scope === 'changes' || f.status === 'D') ? 'diff' : 'file');
     if (!f) vmode = 'file';
-    expandTo(path);
+    expandTo(r, path);
     renderTree();
     showView();
     visit();
@@ -351,9 +430,10 @@ tr.meta td { color: var(--dim); font-style: italic; }
   function reveal(r) {
     pending = null;
     $('filter').value = '';
-    if (!r.path) { renderTree(); return; }
-    if (r.dir) { setScope('all'); for (const p of r.path.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))) open.add(p); renderTree(); return; }
-    if (scope === 'changes' && !changed(r.path)) setScope('all');
+    if (!r.path) { open.add(r.root); renderTree(); return; }
+    if (r.dir) { setScope('all'); open.add(r.root); for (const p of r.path.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))) open.add(dirKey(r.root, p)); renderTree(); return; }
+    if (scope === 'changes' && !changed(r.path, r.root)) setScope('all');
+    root = r.root;
     current = r.path;
     line = r.line || null;
     end = line && r.end > line ? r.end : null;
@@ -362,7 +442,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (line) rendered = false;
     if (anchor) rendered = true;
     vmode = 'file';
-    expandTo(r.path);
+    expandTo(root, r.path);
     renderTree();
     $('tree').querySelector('.row.on')?.scrollIntoView({ block: 'center' });
     showView(true);
@@ -376,8 +456,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (!current) { $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); shown = null; return; }
     const f = changed(current);
     if (vmode === 'diff' && f) { render(); return; }
-    if (fresh || !preview || preview.path !== current) post({ type: 'open', root, path: current });
-    if (preview && preview.path === current) render();
+    const same = preview && preview.path === current && preview.root === root;
+    if (fresh || !same) post({ type: 'open', root, path: current });
+    if (same) render();
     else renderHead(f, null);
   }
 
@@ -539,16 +620,14 @@ tr.meta td { color: var(--dim); font-style: italic; }
   }
 
   function renderTitle() {
-    const pick = $('rootPick'), c = changes();
-    const name = data?.name || (root || '').split('/').pop();
     const parts = [];
-    if (pick.hidden && name) parts.push(document.createTextNode(`${name} `));
-    if (c) {
-      parts.push(document.createTextNode(`${c.branch} `));
-      parts.push(el('small', '', c.mode === 'uncommitted' ? 'uncommitted' : `vs ${c.base}`));
-    }
+    if (roots?.length === 1) {
+      const c = changesOf(roots[0].root);
+      parts.push(document.createTextNode(`${roots[0].name} `));
+      if (c) parts.push(el('small', '', branchText(c)));
+    } else if (roots) parts.push(document.createTextNode(`${roots.length} folders`));
     $('ttl').replaceChildren(...parts);
-    $('ttl').title = root || '';
+    $('ttl').title = (roots || []).map(r => r.root).join('\n');
   }
 
   $('filter').addEventListener('input', renderTree);
@@ -558,7 +637,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
   });
   $('allBtn').addEventListener('click', () => setScope('all'));
   $('changesBtn').addEventListener('click', () => setScope('changes'));
-  $('rootPick').addEventListener('change', e => post({ type: 'root', root: e.target.value }));
+  $('collapseBtn').addEventListener('click', collapseAll);
+  $('expandBtn').addEventListener('click', expandAll);
+  $('locateBtn').addEventListener('click', revealCurrent);
   $('refreshBtn').addEventListener('click', () => post({ type: 'refresh' }));
   $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
   $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
@@ -571,41 +652,45 @@ tr.meta td { color: var(--dim); font-style: italic; }
     },
     scope(s) {
       setScope(s, false);
-      if (s === 'changes' && changes() && !changed(current)) {
-        const first = changes().files[0];
-        if (first) select(first.path, 'diff');
+      if (s === 'changes' && !changed(current)) {
+        const c = allChanges().find(c => c.files.length);
+        if (c) select(c.root, c.files[0].path, 'diff');
       }
     },
     tree(d) {
-      const pick = $('rootPick');
-      const roots = d.roots || [];
-      pick.hidden = roots.length < 2;
-      pick.replaceChildren(...roots.map(r => { const o = el('option', '', r.name); o.value = r.root; o.title = r.root; return o; }));
-      if (d.root) pick.value = d.root;
-      if (d.root !== root) { open = new Set(); current = null; preview = null; shown = null; showView(); }
-      root = d.root || null;
-      data = d;
-      tree = d.error ? null : build(d.files);
+      treeError = d.error || null;
+      roots = d.error ? null : d.roots;
+      for (const r of roots || []) {
+        r.tree = build(r.root, r.files || []);
+        if (!seenRoots.has(r.root)) {
+          seenRoots.add(r.root);
+          if (r === roots[0] || roots.length === 1) open.add(r.root);
+        }
+      }
+      if (current && !rootOf(root)) { root = null; current = null; preview = null; shown = null; showView(); }
       renderTitle();
       renderTree();
-      if (pending && pending.root === root) pending.history ? goTo(pending) : reveal(pending);
-      else if (current && vmode === 'file' && data.files?.includes(current)) post({ type: 'open', root, path: current });
+      if (pending && rootOf(pending.root)) pending.history ? goTo(pending) : reveal(pending);
+      else if (current && vmode === 'file' && rootOf(root)?.files?.includes(current)) post({ type: 'open', root, path: current });
     },
     diff(d) {
-      diff = d;
-      if (!d.error) diff.files = parse(d.patch, d.hl || []);
-      if (data && !data.error) tree = build(data.files);
+      diffError = d.error || null;
+      diffs = new Map();
+      for (const r of d.repos || []) {
+        if (!r.error) r.files = parse(r.patch, r.hl || []);
+        diffs.set(r.root, r);
+      }
+      for (const r of roots || []) r.tree = build(r.root, r.files || []);
       renderTitle();
-      if (scope === 'changes' && !changes() && !d.error) return;
       renderTree();
-      if (scope === 'changes' && changes() && !current) {
-        const first = changes().files[0];
-        if (first) { select(first.path, 'diff'); return; }
+      if (scope === 'changes' && !current) {
+        const c = allChanges().find(c => c.files.length);
+        if (c) { select(c.root, c.files[0].path, 'diff'); return; }
       }
       if (current) showView();
     },
     reveal(r) {
-      if (data && !data.error && r.root === root) reveal(r); else pending = r;
+      if (rootOf(r.root)) reveal(r); else pending = r;
     },
     travel,
     anchored(a) {
@@ -618,7 +703,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       if (px > 0) b.style.setProperty('--side', `${px}px`); else b.style.removeProperty('--side');
     },
     preview(p) {
-      if (p.path !== current) return;
+      if (p.path !== current || p.root !== root) return;
       preview = p;
       if (vmode === 'file' || !changed(current)) render();
     },

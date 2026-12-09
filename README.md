@@ -73,17 +73,19 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 
 ## The files panel
 
-One panel (folder on the panel strip) for the files of the repositories the tab works in and what its branch changes. The header has a picker when there's more than one folder, and its subtitle names the branch and its base.
+One panel (folder on the panel strip) for the files of the repositories the tab works in and what their branches change. Every folder is a top node in the tree, with its branch and base beside its name (`feature-y vs feature-x`, or `master · uncommitted`); the tab's own folder comes first and starts expanded, the others follow by name, collapsed. The header's subtitle names the single folder and its branch, or the number of folders.
 
 **Which folders:**
 
-- **Which repositories:** the tab's folder, if it's in one, plus every repository Claude edits a file in. codey learns those from a `PostToolUse` hook on the edit tools (Edit, Write, MultiEdit, NotebookEdit), and for tabs that predate it reads the edits from the session's transcript once. The list is kept in the tab record, most recently edited first; with more than one, the header gets a picker, defaulting to the most recently edited. Changes made only through Bash don't name their repository, but they show once the repository is known.
+- **Which repositories:** the tab's folder, if it's in one, plus every repository Claude edits a file in. codey learns those from a `PostToolUse` hook on the edit tools (Edit, Write, MultiEdit, NotebookEdit), and for tabs that predate it reads the edits from the session's transcript once. The list is kept in the tab record, most recently edited first; each one is a top node in the tree. Changes made only through Bash don't name their repository, but they show once the repository is known.
 - A tab whose folder isn't in a repository lists its folder. Outside a repository the panel walks the folder, skipping hidden folders, `node_modules`, `target`, `bin`, `obj`, and stops at 20,000 files.
 
 **The list** has two views, switched above it:
 
 - **All** (Ctrl+Shift+E): the tree of what git lists (tracked and untracked files, not ignored ones). Files the branch changes are marked **A** new, **M** modified, **R** renamed, and folders holding changes get a dot. The markers mean the same set as Changes: on a branch they include committed changes, not just `git status`.
-- **Changes** (Ctrl+Shift+D): the changed files with +/− counts, under a summary (files, lines, the commits on the branch, or the uncommitted note).
+- **Changes** (Ctrl+Shift+D): each repository's changed files with +/− counts under its node, after a summary (files, lines, the commits on the branch, or the uncommitted note).
+
+The toolbar beside the switch: **collapse all** (every folder in All, keeping the top nodes open; every node in Changes), **expand all** (every folder of every top node in All; every node in Changes), and **show the open file** (expands the tree to it and scrolls it into view). The filter box searches all folders at once, prefixing hits with their folder's name when there's more than one.
 
 Pressing the key of the view that's showing closes the panel; the other key switches view. What counts as changed:
 
@@ -101,7 +103,7 @@ The filter box matches every word anywhere in the path (Enter opens the first hi
 
 **Refreshing:** when a session starts, when Claude finishes a turn or edits a file, every 3 s while the panel is open, and with ↻ (which also works out the parent branch again). git only recomputes the diff when HEAD, the status or a changed file's size or time moved. git runs off the UI thread with optional locks off, so it never contends with Claude's own git commands. Large diffs are cut at 4 MB, and new files over 512 KB (or past the 200th) are counted but not shown.
 
-Claude can point you at code: the `open_file` MCP tool (or `codey open <file>[:line[-end]] [--note N]` from a shell) opens the panel on that file in File mode, scrolled to the line or range with a mark on it and the note as a speech bubble under it (switching to All if the file isn't among the changes); a folder opens expanded. A file outside the tab's folders adds its repository (or, outside any, its folder) to the picker for the rest of the session. Markdown opened at a line shows its source.
+Claude can point you at code: the `open_file` MCP tool (or `codey open <file>[:line[-end]] [--note N]` from a shell) opens the panel on that file in File mode, scrolled to the line or range with a mark on it and the note as a speech bubble under it (switching to All if the file isn't among the changes); a folder opens expanded. A file outside the tab's folders adds its repository (or, outside any, its folder) to the tree as a top node for the rest of the session. Markdown opened at a line shows its source.
 
 ## The terminal panel
 

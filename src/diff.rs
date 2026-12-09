@@ -306,33 +306,39 @@ pub(crate) fn tracked_files(root: &Path) -> Option<String> {
 struct Query {
     cwd: String,
     edited: Vec<String>,
-    chosen: Option<String>,
+    extra: Vec<String>,
     transcript: Option<String>,
     last: Option<String>,
     want: bool,
 }
 
+/// The changes of every repository among the tab's roots.
 fn find(q: Query) -> Found {
     let scanned = q.transcript.as_deref().map(transcript_repos);
     let edited: Vec<String> = q.edited.iter().chain(scanned.iter().flatten()).cloned().collect();
-    let repos = known_repos(&q.cwd, &edited);
-    let selected = q.chosen.clone().or_else(|| repos.first().cloned());
-    let Some(selected) = selected else {
-        let data = q.want.then(|| json!({ "error": "the session's folder isn't in a git repository, and Claude hasn't edited files in one yet" }));
-        return Found { signature: None, data, scanned };
-    };
-    if root_of(Path::new(&selected)).as_deref() != Some(selected.as_str()) {
-        let sig = format!("none\0{selected}");
-        let data = (q.want && q.last.as_deref() != Some(sig.as_str())).then(|| json!({ "error": "not a git repository", "selected": selected }));
+    let repos: Vec<String> = crate::files::all_roots(&q.cwd, &edited, &q.extra)
+        .into_iter()
+        .filter(|r| root_of(Path::new(r)).as_deref() == Some(r.as_str()))
+        .collect();
+    if repos.is_empty() {
+        let sig = "none".to_string();
+        let data = (q.want && q.last.as_deref() != Some(sig.as_str()))
+            .then(|| json!({ "error": "the session's folder isn't in a git repository, and Claude hasn't edited files in one yet" }));
         return Found { signature: Some(sig), data, scanned };
     }
-    let repo = repo(&selected);
-    let sig = format!("{selected}\0{}\0{}", repos.join("\0"), signature(&repo));
+    let repos: Vec<(String, Repo)> = repos.into_iter().map(|r| { let repo = repo(&r); (r, repo) }).collect();
+    let sig = repos.iter().map(|(r, repo)| format!("{r}\0{}", signature(repo))).collect::<Vec<_>>().join("\0\0");
     let data = (q.want && q.last.as_deref() != Some(sig.as_str())).then(|| {
-        let mut d = compute(&repo);
-        d["repo"] = Path::new(&selected).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
-        d["selected"] = selected.clone().into();
-        d
+        let list: Vec<Value> = repos
+            .iter()
+            .map(|(r, repo)| {
+                let mut d = compute(repo);
+                d["repo"] = Path::new(r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into();
+                d["root"] = r.clone().into();
+                d
+            })
+            .collect();
+        json!({ "repos": list })
     });
     Found { signature: Some(sig), data, scanned }
 }
@@ -351,8 +357,8 @@ impl App {
         self.diff_refresh(tab);
     }
 
-    /// When the files panel is open and the chosen repository changed, sends
-    /// the new diff.
+    /// When the files panel is open and a repository changed, sends the new
+    /// diffs.
     pub(crate) fn diff_refresh(self: &Rc<Self>, tab: &Rc<Tab>) {
         if tab.diff.running.replace(true) {
             tab.diff.again.set(true);
@@ -363,7 +369,7 @@ impl App {
         let query = Query {
             cwd: record.cwd,
             edited: record.repos,
-            chosen: tab.files.chosen.borrow().clone().or_else(|| tab.files.shown.borrow().clone()),
+            extra: tab.files.extra.borrow().clone(),
             transcript: record.transcript.filter(|_| scan),
             last: tab.diff.signature.borrow().clone(),
             want: self.diff_visible(tab),
