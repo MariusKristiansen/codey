@@ -20,6 +20,7 @@ const PRESS: Duration = Duration::from_millis(220);
 const RING: Duration = Duration::from_millis(550);
 
 type Then = Box<dyn FnOnce()>;
+type Step = Box<dyn Fn(f64, f64)>;
 /// From, to, when it started, how long it takes.
 type Glide = ((f64, f64), (f64, f64), Instant, Duration);
 
@@ -29,6 +30,8 @@ struct State {
     visible: bool,
     glide: Option<Glide>,
     arrived: Option<Then>,
+    step: Option<Step>,
+    held: bool,
     press: Option<Instant>,
     rings: Vec<((f64, f64), Instant)>,
     ticking: bool,
@@ -70,12 +73,14 @@ impl Pointer {
         self.area.add_tick_callback(move |area, _| {
             let now = Instant::now();
             let mut done = None;
+            let mut at = None;
             let busy = {
                 let mut s = state.borrow_mut();
                 if let Some((from, to, start, dur)) = s.glide {
                     let t = (now - start).as_secs_f64() / dur.as_secs_f64().max(0.001);
                     let k = ease(t.min(1.0));
                     s.pos = (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k);
+                    at = Some(s.pos);
                     if t >= 1.0 {
                         s.glide = None;
                         done = s.arrived.take();
@@ -90,6 +95,15 @@ impl Pointer {
                 busy
             };
             area.queue_draw();
+            if let Some((x, y)) = at {
+                let step = state.borrow_mut().step.take();
+                if let Some(f) = &step {
+                    f(x, y);
+                }
+                if done.is_none() {
+                    state.borrow_mut().step = step;
+                }
+            }
             if let Some(f) = done {
                 f();
             }
@@ -111,6 +125,30 @@ impl Pointer {
             s.arrived = Some(Box::new(then));
         }
         self.tick();
+    }
+
+    /// Hold the button down at the current position and glide to (x, y),
+    /// telling `step` every position on the way; released at the end.
+    pub fn drag_to(&self, x: f64, y: f64, ms: u64, step: impl Fn(f64, f64) + 'static, then: impl FnOnce() + 'static) {
+        let me = self.clone();
+        {
+            let mut s = self.state.borrow_mut();
+            s.held = true;
+            s.step = Some(Box::new(step));
+        }
+        self.area.queue_draw();
+        glib::timeout_add_local_once(PRESS / 2, move || {
+            let after = me.clone();
+            me.move_to(x, y, ms, move || {
+                after.state.borrow_mut().held = false;
+                after.area.queue_draw();
+                then();
+            });
+        });
+    }
+
+    pub fn position(&self) -> (f64, f64) {
+        self.state.borrow().pos
     }
 
     /// Press at the current position; `then` runs at the bottom of the press.
@@ -152,6 +190,7 @@ fn draw(s: &State, cr: &gtk::cairo::Context) {
         let t = (now - p).as_secs_f64() / PRESS.as_secs_f64();
         (t * std::f64::consts::PI).sin().max(0.0)
     });
+    let pressed = if s.held { 1.0 } else { pressed };
     let k = SCALE * (1.0 - 0.15 * pressed);
     let arrow = [(0.0, 0.0), (0.0, 17.0), (4.2, 13.2), (7.0, 19.5), (9.8, 18.3), (7.1, 12.1), (12.5, 12.1)];
     let path = |dx: f64, dy: f64| {
@@ -200,6 +239,39 @@ fn find_button(root: &gtk::Widget, text: &str) -> Option<gtk::Widget> {
     None
 }
 
+/// The tab in the header bar whose title is `title`.
+fn find_tab(root: &gtk::Widget, title: &str) -> Option<gtk::Widget> {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if w.is_mapped() && w.type_().name() == "AdwTab" && tab_title(&w).as_deref() == Some(title) {
+            return Some(w);
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            c = child.next_sibling();
+            stack.push(child);
+        }
+    }
+    None
+}
+
+fn tab_title(tab: &gtk::Widget) -> Option<String> {
+    let mut stack = vec![tab.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(l) = w.downcast_ref::<gtk::Label>()
+            && !l.text().is_empty()
+        {
+            return Some(l.text().to_string());
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            c = child.next_sibling();
+            stack.push(child);
+        }
+    }
+    None
+}
+
 fn js_string(s: &str) -> String {
     Value::String(s.to_string()).to_string()
 }
@@ -214,10 +286,19 @@ impl App {
 
     /// Where a target is, in window coordinates. Targets: `{"x", "y"}`;
     /// `{"panel": "files"|"stage", "selector": css, "text"?: t}`;
-    /// `{"button": label or tooltip}`; `{"term": "card"|"item"|"link"|"text", "text"?: t}`.
+    /// `{"button": label or tooltip}`; `{"term": "card"|"item"|"link"|"text", "text"?: t}`;
+    /// `{"tab": title}` (a tab in the header); `{"dx", "dy"}` (from where the pointer is).
     fn locate(self: &Rc<Self>, tab: &Rc<Tab>, win: &Rc<Win>, target: &Value, then: impl FnOnce(Option<(f64, f64)>) + 'static) {
         if let (Some(x), Some(y)) = (target["x"].as_f64(), target["y"].as_f64()) {
             return then(Some((x, y)));
+        }
+        if target.get("dx").is_some() || target.get("dy").is_some() {
+            let (x, y) = win.pointer.position();
+            return then(Some((x + target["dx"].as_f64().unwrap_or(0.0), y + target["dy"].as_f64().unwrap_or(0.0))));
+        }
+        if let Some(title) = target["tab"].as_str() {
+            let found = find_tab(win.window.upcast_ref(), title).and_then(|t| t.compute_bounds(&t).and_then(|r| center(&t, r, win)));
+            return then(found);
         }
         if let Some(text) = target["button"].as_str() {
             let found = find_button(win.window.upcast_ref(), text)
@@ -279,12 +360,65 @@ impl App {
                 b.emit_clicked();
                 return "button";
             }
+            if widget.type_().name() == "AdwTab"
+                && let Some(title) = tab_title(&widget)
+                && let Some(page) = (0..win.view.n_pages()).map(|i| win.view.nth_page(i)).find(|p| p.title() == title)
+            {
+                win.view.set_selected_page(&page);
+                return "tab";
+            }
             w = widget.parent();
         }
         "nothing"
     }
 
-    /// `move`, `click` or `hide` the pointer of the tab's window; `done`
+    /// Start a drag at (x, y) in the window on what is under it; returns how
+    /// to move it on and how to end it. Pages get pointer events, sent to the
+    /// pressed element as pointer capture would; the page's own capture calls
+    /// are made harmless, since synthetic pointers can't be captured.
+    fn drag_start(win: &Win, x: f64, y: f64) -> Option<(Step, Then)> {
+        let mut w = win.window.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = w {
+            if let Some(web) = widget.downcast_ref::<webkit::WebView>() {
+                let web = web.clone();
+                let window = win.window.clone();
+                let send = move |kind: &str, x: f64, y: f64| {
+                    let Some(p) = window.compute_point(&web, &graphene::Point::new(x as f32, y as f32)) else { return };
+                    let script = format!(
+                        "(() => {{ const P = Element.prototype; if (!P.__codeyCapture) {{ P.__codeyCapture = P.setPointerCapture; \
+                         P.setPointerCapture = function (id) {{ try {{ this.__codeyCapture(id); }} catch (e) {{}} }}; \
+                         P.releasePointerCapture = function () {{}}; }} \
+                         const x = {}, y = {}, kind = '{kind}'; if (kind === 'pointerdown') window.__codeyDrag = document.elementFromPoint(x, y); \
+                         const e = window.__codeyDrag; if (!e) return; \
+                         e.dispatchEvent(new PointerEvent(kind, {{ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, \
+                           pointerId: 1, pointerType: 'mouse', isPrimary: true, button: kind === 'pointermove' ? -1 : 0, buttons: kind === 'pointerup' ? 0 : 1 }})); }})()",
+                        p.x(),
+                        p.y()
+                    );
+                    web.evaluate_javascript(&script, None, None, None::<&gtk::gio::Cancellable>, |_| {});
+                };
+                let send = Rc::new(send);
+                send("pointerdown", x, y);
+                let (moving, ending) = (send.clone(), send);
+                let last = Rc::new(std::cell::Cell::new((x, y)));
+                let seen = last.clone();
+                return Some((
+                    Box::new(move |x, y| {
+                        seen.set((x, y));
+                        moving("pointermove", x, y);
+                    }),
+                    Box::new(move || {
+                        let (x, y) = last.get();
+                        ending("pointerup", x, y);
+                    }),
+                ));
+            }
+            w = widget.parent();
+        }
+        None
+    }
+
+    /// `move`, `click`, `drag` or `hide` the pointer of the tab's window; `done`
     /// gets what happened once the pointer has arrived (and clicked).
     pub(crate) fn pointer(self: &Rc<Self>, tab: &Rc<Tab>, op: &str, target: &Value, ms: u64, done: impl FnOnce(Result<String, String>) + 'static) {
         let Some(win) = self.win_of(&tab.page) else { return done(Err("the tab has no window".into())) };
@@ -293,6 +427,19 @@ impl App {
             return done(Ok("hidden".into()));
         }
         let click = op == "click";
+        if op == "drag" {
+            let w = win.clone();
+            let described = target.to_string();
+            return self.locate(tab, &win, target, move |point| {
+                let Some((x, y)) = point else { return done(Err(format!("can't find {described}"))) };
+                let (fx, fy) = w.pointer.position();
+                let Some((step, end)) = App::drag_start(&w, fx, fy) else { return done(Err("nothing to drag there".into())) };
+                w.pointer.drag_to(x, y, ms, step, move || {
+                    end();
+                    done(Ok("dragged".into()));
+                });
+            });
+        }
         let w = win.clone();
         let described = target.to_string();
         self.locate(tab, &win, target, move |point| {

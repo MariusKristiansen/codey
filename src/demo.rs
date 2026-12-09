@@ -140,7 +140,14 @@ fn read_request(stream: &TcpStream) -> Option<(String, String, Value)> {
     Some((method, path, serde_json::from_slice(&body).unwrap_or(Value::Null)))
 }
 
-fn handle(mut stream: TcpStream, model: Arc<Mutex<Model>>) {
+type Models = Arc<Mutex<HashMap<String, Model>>>;
+
+/// The tab a request comes from: each tab's Claude has its own base URL path.
+fn tab_of(path: &str) -> &str {
+    path.strip_prefix("/t/").and_then(|p| p.split('/').next()).unwrap_or_default()
+}
+
+fn handle(mut stream: TcpStream, models: Models) {
     let Some((method, path, req)) = read_request(&stream) else { return };
     if method != "POST" {
         respond(&mut stream, "200 OK", "application/json", br#"{"data":[],"has_more":false}"#);
@@ -152,7 +159,8 @@ fn handle(mut stream: TcpStream, model: Arc<Mutex<Model>>) {
     }
     let kind = classify(&req);
     let turn = {
-        let mut m = model.lock().unwrap();
+        let mut all = models.lock().unwrap();
+        let m = all.entry(tab_of(&path).to_string()).or_default();
         let text = |t: &str| Turn { think: 0.0, speed: 10_000.0, blocks: vec![Block::Text(t.to_string())] };
         let turn = match kind {
             Kind::Main => m
@@ -353,7 +361,18 @@ impl Narration {
     }
 }
 
-fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>, narration: &mut Narration) -> Result<(), String> {
+struct DemoTab {
+    name: String,
+    uid: String,
+    cwd: String,
+}
+
+fn run_step(step: &Value, tabs: &[DemoTab], models: &Models, narration: &mut Narration) -> Result<(), String> {
+    let tab = match step["tab"].as_str() {
+        Some(name) => tabs.iter().find(|t| t.name == name).ok_or_else(|| format!("no demo tab {name}"))?,
+        None => tabs.last().ok_or("no demo tab")?,
+    };
+    let (uid, cwd) = (tab.uid.as_str(), tab.cwd.as_str());
     let ipc = |req: Value| -> Result<Value, String> {
         let reply = crate::ipc::request_tab(uid, req)?;
         if reply["ok"] == false {
@@ -368,7 +387,8 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>, narra
             .transpose()?
             .unwrap_or_default();
         {
-            let mut m = model.lock().unwrap();
+            let mut all = models.lock().unwrap();
+            let m = all.entry(tab.name.clone()).or_default();
             m.turns.extend(turns);
             m.suggestion = step["suggest"].as_str().unwrap_or_default().to_string();
         }
@@ -376,6 +396,9 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>, narra
         std::thread::sleep(Duration::from_millis(350));
         ipc(json!({ "cmd": "debug-type", "text": "\r" }))?;
         wait_for(uid, "the prompt to be submitted", Duration::from_secs(15), |t| t["status"] == "busy")?;
+        if step["wait"].as_bool() == Some(false) {
+            return Ok(());
+        }
         return wait_for(uid, "the turn to end", Duration::from_secs(600), |t| t["status"] != "busy");
     }
     if let Some(s) = step["wait"].as_f64() {
@@ -389,7 +412,7 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>, narra
         ipc(json!({ "cmd": "debug-type", "text": keys }))?;
         return Ok(());
     }
-    for op in ["move", "click"] {
+    for op in ["move", "click", "drag"] {
         if step[op].is_object() {
             let mut req = json!({ "cmd": "cursor", "op": op, "target": step[op] });
             if let Some(ms) = step["ms"].as_u64() {
@@ -516,19 +539,13 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let scene: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     let base = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
-    let cwd = expand(scene["cwd"].as_str().unwrap_or("."), &base);
     let config = state_dir().join("claude");
-    seed_config(&config, &cwd)?;
     let mut narration = Narration { lines: voice_lines(&scene, verbose)?, recording: None, said: Vec::new(), current: Arc::default() };
 
-    let model = Arc::new(Mutex::new(Model {
-        title: scene["title"].as_str().unwrap_or("Demo").to_string(),
-        verbose,
-        ..Default::default()
-    }));
+    let models: Models = Arc::default();
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let served = model.clone();
+    let served = models.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let m = served.clone();
@@ -544,17 +561,33 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     };
     claude_args.extend(["--allowedTools".to_string(), allowed.join(",")]);
     claude_args.extend(scene["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)));
-    let env = [
-        format!("CLAUDE_CONFIG_DIR={}", config.display()),
-        format!("ANTHROPIC_BASE_URL=http://127.0.0.1:{port}"),
-        format!("ANTHROPIC_API_KEY={API_KEY}"),
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".to_string(),
-    ];
-    let reply = crate::ipc::request_tabless(json!({ "cmd": "demo-open", "cwd": cwd, "args": claude_args, "env": env,
-        "name": scene["name"].as_str().unwrap_or("demo") }))?;
-    let uid = reply["uid"].as_str().ok_or("codey did not open a demo tab")?.to_string();
-    wait_for(&uid, "Claude Code to start", Duration::from_secs(60), |t| t["hooks"] == true)?;
+
+    let mut specs: Vec<&Value> = scene["tabs"].as_array().into_iter().flatten().collect();
+    specs.push(&scene);
+    let mut tabs = Vec::new();
+    for spec in specs {
+        let name = spec["name"].as_str().unwrap_or("demo").to_string();
+        let cwd = expand(spec["cwd"].as_str().unwrap_or("."), &base);
+        seed_config(&config, &cwd)?;
+        models.lock().unwrap().insert(
+            name.clone(),
+            Model { title: spec["title"].as_str().unwrap_or(&name).to_string(), verbose, ..Default::default() },
+        );
+        let env = [
+            format!("CLAUDE_CONFIG_DIR={}", config.display()),
+            format!("ANTHROPIC_BASE_URL=http://127.0.0.1:{port}/t/{name}"),
+            format!("ANTHROPIC_API_KEY={API_KEY}"),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".to_string(),
+        ];
+        let reply = crate::ipc::request_tabless(json!({ "cmd": "demo-open", "cwd": cwd, "args": claude_args, "env": env, "name": name }))?;
+        let uid = reply["uid"].as_str().ok_or("codey did not open a demo tab")?.to_string();
+        tabs.push(DemoTab { name, uid, cwd });
+    }
+    for tab in &tabs {
+        wait_for(&tab.uid, "Claude Code to start", Duration::from_secs(60), |t| t["hooks"] == true)?;
+    }
     std::thread::sleep(Duration::from_secs_f64(scene["settle"].as_f64().unwrap_or(1.0)));
+    let uid = tabs.last().map(|t| t.uid.clone()).unwrap_or_default();
 
     if let Some(path) = scene["record"].as_str().map(|r| expand(r, &base)) {
         let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "record", "path": path, "fps": scene["fps"].as_u64().unwrap_or(30) }))?;
@@ -568,7 +601,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         if verbose {
             eprintln!("codey demo: step {}: {step}", i + 1);
         }
-        run_step(step, &uid, &cwd, &model, &mut narration).map_err(|e| format!("step {}: {e}", i + 1))
+        run_step(step, &tabs, &models, &mut narration).map_err(|e| format!("step {}: {e}", i + 1))
     });
     if RECORDING.with(|r| r.borrow().is_some()) {
         let saved = stop_recording(&uid, &mut narration)?;
