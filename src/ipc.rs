@@ -80,7 +80,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
-const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug type <text> | codey debug shot <png> | codey debug action <name>";
+const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug type <text> | codey debug cursor move|click|hide [<target json>] [ms] | codey debug shot <png> | codey debug action <name>";
 
 /// `file:12` → (`file`, Some(12)), when the file doesn't itself end that way.
 pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Option<&str>) -> Value {
@@ -237,6 +237,17 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 "screen" => json!({ "cmd": "debug-screen" }),
                 "feed" => json!({ "cmd": "debug-feed", "text": args[2..].join(" ") }),
                 "type" => json!({ "cmd": "debug-type", "text": args[2..].join(" ") }),
+                "cursor" => {
+                    let target: Value = match args.get(3) {
+                        Some(t) => serde_json::from_str(t).map_err(|e| format!("target: {e}"))?,
+                        None => Value::Null,
+                    };
+                    let mut req = json!({ "cmd": "cursor", "op": args.get(2).ok_or_else(usage)?, "target": target });
+                    if let Some(ms) = args.get(4).and_then(|m| m.parse::<u64>().ok()) {
+                        req["ms"] = ms.into();
+                    }
+                    req
+                }
                 "shot" => {
                     let file = std::path::absolute(args.get(2).ok_or_else(usage)?).map_err(|e| e.to_string())?;
                     json!({ "cmd": "debug-shot", "path": file.to_string_lossy() })

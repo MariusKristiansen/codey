@@ -347,6 +347,39 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>) -> Re
         ipc(json!({ "cmd": "debug-type", "text": keys }))?;
         return Ok(());
     }
+    for op in ["move", "click"] {
+        if step[op].is_object() {
+            let mut req = json!({ "cmd": "cursor", "op": op, "target": step[op] });
+            if let Some(ms) = step["ms"].as_u64() {
+                req["ms"] = ms.into();
+            }
+            ipc(req)?;
+            return Ok(());
+        }
+    }
+    if step["cursor"] == "hide" {
+        ipc(json!({ "cmd": "cursor", "op": "hide" }))?;
+        return Ok(());
+    }
+    if let Some(text) = step["input"].as_str() {
+        let selector = step["selector"].as_str().ok_or("an input step needs a selector")?;
+        let mut so_far = String::new();
+        for (c, delay) in text.chars().zip(typing_delays(text, step["typing"].as_f64().unwrap_or(90.0))) {
+            so_far.push(c);
+            let expr = format!(
+                "(() => {{ const e = document.querySelector({}); e.focus(); e.value = {}; e.dispatchEvent(new Event('input', {{ bubbles: true }})); return 1; }})()",
+                Value::String(selector.into()),
+                Value::String(so_far.clone())
+            );
+            let mut req = json!({ "cmd": "debug-js", "expr": expr });
+            if let Some(p) = step["panel"].as_str() {
+                req["panel"] = p.into();
+            }
+            ipc(req)?;
+            std::thread::sleep(delay);
+        }
+        return Ok(());
+    }
     if let Some(name) = step["action"].as_str() {
         ipc(json!({ "cmd": "debug-action", "name": name }))?;
         return Ok(());

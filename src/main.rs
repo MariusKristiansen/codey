@@ -1,5 +1,6 @@
 mod claude;
 mod codelink;
+mod cursor;
 mod demo;
 mod doctor;
 mod fitbox;
@@ -90,6 +91,7 @@ struct Win {
     quiet_button: gtk::ToggleButton,
     restart_banner: adw::Banner,
     doctor_banner: adw::Banner,
+    pointer: cursor::Pointer,
 }
 
 struct App {
@@ -1164,12 +1166,16 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     toolbar.set_content(Some(&view));
 
     let (width, height) = size.unwrap_or((1200, 800));
+    let pointer = cursor::Pointer::new();
+    let layers = gtk::Overlay::new();
+    layers.set_child(Some(&toolbar));
+    layers.add_overlay(pointer.widget());
     let window = adw::ApplicationWindow::builder()
         .application(&app.gapp)
         .title("codey")
         .default_width(width)
         .default_height(height)
-        .content(&toolbar)
+        .content(&layers)
         .build();
 
     let win = Rc::new(Win {
@@ -1178,6 +1184,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         quiet_button: quiet_button.clone(),
         restart_banner: restart_banner.clone(),
         doctor_banner: doctor_banner.clone(),
+        pointer,
     });
     app.windows.borrow_mut().push(win.clone());
 

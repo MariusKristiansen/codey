@@ -55,6 +55,45 @@ fn reply_later(conn: gio::SocketConnection, reply: Value) {
     glib::spawn_future_local(send(conn, reply));
 }
 
+/// Render the window (and each open popover, as `<name>-popoverN.png`) to
+/// PNGs. A widget waiting for a new size renders empty, as do all above it
+/// (a web page resizing, say); the caller tries again on a later frame.
+fn render_shot(window: &adw::ApplicationWindow, path: &str) -> Result<Vec<String>, String> {
+    let mut targets: Vec<(gtk::Widget, String)> = vec![(window.clone().upcast(), path.to_string())];
+    let stem = path.strip_suffix(".png").unwrap_or(path).to_string();
+    let mut stack = vec![window.clone().upcast::<gtk::Widget>()];
+    while let Some(w) = stack.pop() {
+        if w.is::<gtk::Popover>() && w.is_mapped() {
+            targets.push((w.clone(), format!("{stem}-popover{}.png", targets.len())));
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            c = child.next_sibling();
+            stack.push(child);
+        }
+    }
+    let mut saved = Vec::new();
+    let mut error = None;
+    for (w, out) in targets {
+        let paintable = gtk::WidgetPaintable::new(Some(&w));
+        let snap = gtk::Snapshot::new();
+        paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
+        match (snap.to_node(), w.native().map(|n| n.renderer())) {
+            (Some(node), Some(Some(r))) => {
+                match r.render_texture(&node, None).save_to_png(&out) {
+                    Ok(()) => saved.push(out),
+                    Err(e) => error = Some(e.to_string()),
+                }
+            }
+            _ => error = Some(format!("nothing to render for {out}")),
+        }
+    }
+    match (saved.is_empty(), error) {
+        (true, Some(e)) => Err(e),
+        _ => Ok(saved),
+    }
+}
+
 impl App {
     pub(crate) fn tab_by_uid(&self, uid: &str) -> Option<Rc<Tab>> {
         self.tabs.borrow().iter().find(|t| t.uid == uid).cloned()
@@ -318,40 +357,31 @@ impl App {
                 let Some(win) = self.win_of(&tab.page).or_else(|| self.active_win()) else {
                     return err("no window".into());
                 };
-                let mut targets: Vec<(gtk::Widget, String)> =
-                    vec![(win.window.clone().upcast(), path.clone())];
-                let stem = path.strip_suffix(".png").unwrap_or(&path).to_string();
-                let mut stack = vec![win.window.clone().upcast::<gtk::Widget>()];
-                while let Some(w) = stack.pop() {
-                    if w.is::<gtk::Popover>() && w.is_mapped() {
-                        targets.push((w.clone(), format!("{stem}-popover{}.png", targets.len())));
+                let conn = conn.clone();
+                let tries = std::cell::Cell::new(0);
+                glib::timeout_add_local(std::time::Duration::from_millis(16), move || match render_shot(&win.window, &path) {
+                    Err(e) if e.starts_with("nothing to render") && tries.replace(tries.get() + 1) < 60 => glib::ControlFlow::Continue,
+                    res => {
+                        reply_later(conn.clone(), match res {
+                            Ok(saved) => json!({ "ok": true, "result": saved.join("\n") }),
+                            Err(e) => json!({ "ok": false, "error": e }),
+                        });
+                        glib::ControlFlow::Break
                     }
-                    let mut c = w.first_child();
-                    while let Some(child) = c {
-                        c = child.next_sibling();
-                        stack.push(child);
-                    }
-                }
-                let mut saved = Vec::new();
-                let mut error = None;
-                for (w, out) in targets {
-                    let paintable = gtk::WidgetPaintable::new(Some(&w));
-                    let snap = gtk::Snapshot::new();
-                    paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
-                    match (snap.to_node(), w.native().map(|n| n.renderer())) {
-                        (Some(node), Some(Some(r))) => {
-                            match r.render_texture(&node, None).save_to_png(&out) {
-                                Ok(()) => saved.push(out),
-                                Err(e) => error = Some(e.to_string()),
-                            }
-                        }
-                        _ => error = Some(format!("nothing to render for {out}")),
-                    }
-                }
-                Some(match (saved.is_empty(), error) {
-                    (true, Some(e)) => json!({ "ok": false, "error": e }),
-                    _ => json!({ "ok": true, "result": saved.join("\n") }),
-                })
+                });
+                None
+            }
+            "cursor" => {
+                let conn = conn.clone();
+                let op = req["op"].as_str().unwrap_or("move").to_string();
+                let ms = req["ms"].as_u64().unwrap_or(700);
+                self.pointer(&tab, &op, &req["target"], ms, move |res| {
+                    reply_later(conn, match res {
+                        Ok(r) => json!({ "ok": true, "result": r }),
+                        Err(e) => json!({ "ok": false, "error": e }),
+                    });
+                });
+                None
             }
             "debug-feed" => {
                 let text = req["text"].as_str().unwrap_or_default().replace("\\n", "\r\n");

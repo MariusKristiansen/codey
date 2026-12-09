@@ -497,6 +497,61 @@ impl GapView {
         })
     }
 
+    /// A click at (x, y) in this view, as the mouse would do it: an item
+    /// opens on the stage, a code card or link in the files panel.
+    pub fn click_at(&self, x: f32, y: f32) -> bool {
+        let point = graphene::Point::new(x, y);
+        let hit = self.imp().placed.borrow().iter().find(|p| p.rect.contains_point(&point)).map(|p| p.key.clone());
+        match hit.or_else(|| self.link_at(x, y).map(Key::Code)) {
+            Some(Key::Entry(id)) => {
+                if let Some(open) = self.imp().open.borrow().as_ref() {
+                    open(id);
+                }
+                true
+            }
+            Some(Key::Code(code)) => {
+                if let Some(open) = self.imp().open_code.borrow().as_ref() {
+                    open(&code);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Where something in the terminal is drawn, in this view: `card` (a code
+    /// card), `item` (a stage entry), `link` (an inline code link) or `text`
+    /// (text on the screen); `text` also narrows the others (path or label).
+    pub fn target(&self, kind: &str, text: Option<&str>) -> Option<graphene::Rect> {
+        let term = self.imp().term.borrow().clone()?;
+        let ch = term.char_height() as f32;
+        let matches = |s: &str| text.is_none_or(|t| s.contains(t));
+        match kind {
+            "card" | "item" => self.imp().placed.borrow().iter().find_map(|p| match &p.key {
+                Key::Code(c) if kind == "card" && matches(&c.path) => Some(p.rect),
+                Key::Entry(n) if kind == "item" && matches(&n.to_string()) => Some(p.rect),
+                _ => None,
+            }),
+            "link" => self.collapsed().0.into_iter().find_map(|(code, (row, col, w))| {
+                matches(&link_label(&code)).then(|| {
+                    let x = self.col_x(&term, col);
+                    graphene::Rect::new(x, self.row_top(&term, row), self.col_x(&term, col + w) - x, ch)
+                })
+            }),
+            "text" => {
+                let text = text?;
+                visible_rows(&term).iter().enumerate().find_map(|(row, line)| {
+                    let at = line.find(text)?;
+                    let col = cells(&line[..at]);
+                    let x = self.col_x(&term, col);
+                    let w = self.col_x(&term, col + cells(text)) - x;
+                    Some(graphene::Rect::new(x, self.row_top(&term, row as i64), w, ch))
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn set_hover(&self, code: Option<CodeRef>) {
         if *self.imp().hover.borrow() == code {
             return;
@@ -525,14 +580,28 @@ impl GapView {
         }
         let Some(term) = self.imp().term.borrow().clone() else { return };
         let Some(child) = self.imp().child.borrow().clone() else { return };
-        let (labels, cuts) = self.collapsed();
-        if labels.is_empty() {
-            return;
-        }
         let ch = term.char_height() as f32;
         let cw = term.char_width() as f32;
         let width = self.width() as f32;
         let bg = self.background();
+        let drawn: Vec<Key> = self.imp().placed.borrow().iter().map(|p| p.key.clone()).collect();
+        for m in self.imp().markers.borrow().iter() {
+            let key = match &m.target {
+                Target::Entry(n) => Key::Entry(*n),
+                Target::Code(c) if m.alone => Key::Code(c.clone()),
+                Target::Code(_) => continue,
+            };
+            if drawn.contains(&key) {
+                for (row, c0, c1) in &m.spans {
+                    let (x0, x1) = (self.col_x(&term, *c0), self.col_x(&term, *c1));
+                    snapshot.append_color(&bg, &graphene::Rect::new(x0, self.row_top(&term, *row), x1 - x0, ch));
+                }
+            }
+        }
+        let (labels, cuts) = self.collapsed();
+        if labels.is_empty() {
+            return;
+        }
         let origin = term.compute_point(self, &graphene::Point::new(0.0, 0.0)).unwrap_or(graphene::Point::new(0.0, 0.0));
         #[allow(deprecated)]
         let pad = term.style_context().padding();
