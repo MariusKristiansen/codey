@@ -59,7 +59,7 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .row.on { background: var(--sel); }
 .row .tw { width: 14px; flex: 0 0 14px; text-align: center; color: var(--dim); font-size: 10px; }
 .row .ic { flex: 0 0 22px; width: 22px; height: 14px; display: inline-grid; place-items: center; }
-.row .ic.badge { box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); font: 700 8px/1 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: -.2px; overflow: hidden; }
+.row .ic.badge { box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); display: block; text-align: center; font: 700 8px ui-monospace, "DejaVu Sans Mono", monospace; line-height: calc(12px + 2 * var(--badge-shift, 0px)); letter-spacing: -.2px; overflow: hidden; white-space: nowrap; }
 @media (prefers-color-scheme: light) { .row .ic.badge { color: color-mix(in srgb, var(--c) 65%, black); } }
 .row .ic svg { width: 16px; height: 16px; }
 .row .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -235,6 +235,23 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const FOLDER = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" fill="#dcb67a" fill-opacity=".85"/></svg>';
   const FOLDER_OPEN = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h6v2h-10l-2 6z" fill="#dcb67a" fill-opacity=".6"/><path d="M3.5 7h11.5l-2 6.5h-11.5z" fill="#dcb67a"/></svg>';
   const PLAIN = '<svg viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.5 1.5v3h3" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+
+  // Centres badge labels on their capitals: a line box centres ascent plus
+  // descent, which leaves capitals sitting off-centre by a font-dependent amount.
+  (() => {
+    const probe = el('span', 'ic badge', 'H');
+    probe.style.cssText = 'position:absolute;visibility:hidden';
+    const row = el('div', 'row'); row.append(probe); document.body.append(row);
+    const font = getComputedStyle(probe).font;
+    row.remove();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = font;
+    const m = ctx.measureText('HXC');
+    const line = 12, base = (line - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent;
+    const capMid = base - (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    const shift = Math.round((line / 2 - capMid) * 2) / 2;
+    document.documentElement.style.setProperty('--badge-shift', `${shift}px`);
+  })();
 
   function fileIcon(name) {
     const lower = name.toLowerCase();
