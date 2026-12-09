@@ -282,7 +282,7 @@ impl App {
     }
 
     /// Opens the files panel on a file (or folder), scrolled to `line`.
-    pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>, anchor: Option<&str>) -> Result<(), String> {
+    pub(crate) fn files_open(self: &Rc<Self>, tab: &Rc<Tab>, path: &Path, line: Option<u64>, end: Option<u64>, note: Option<&str>, anchor: Option<&str>) -> Result<(), String> {
         let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
         let (cwd, edited) = {
             let r = tab.record.borrow();
@@ -301,7 +301,7 @@ impl App {
         if !self.panel_visible(tab, Panel::Files) {
             self.open_slide(tab, Panel::Files, true, false);
         }
-        files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": path.is_dir(), "line": line, "anchor": anchor })));
+        files_js(tab, &format!("codey.reveal({})", json!({ "root": root, "path": rel, "dir": path.is_dir(), "line": line, "end": end, "note": note, "anchor": anchor })));
         self.files_refresh(tab);
         Ok(())
     }
@@ -390,7 +390,7 @@ impl App {
         let Ok((path, _)) = glib::filename_from_uri(&file_uri) else { return };
         let Ok(path) = path.canonicalize() else { return };
         if tab.files.roots.borrow().iter().any(|r| path.starts_with(r)) {
-            let _ = self.files_open(tab, &path, None, anchor);
+            let _ = self.files_open(tab, &path, None, None, None, anchor);
         }
     }
 

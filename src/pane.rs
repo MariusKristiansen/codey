@@ -152,7 +152,7 @@ impl App {
         match req["cmd"].as_str().unwrap_or_default() {
             "open" => {
                 let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
-                Some(match self.files_open(&tab, &path, req["line"].as_u64(), None) {
+                Some(match self.files_open(&tab, &path, req["line"].as_u64(), req["end"].as_u64(), req["note"].as_str(), None) {
                     Ok(()) => json!({ "ok": true }),
                     Err(e) => json!({ "ok": false, "error": e }),
                 })

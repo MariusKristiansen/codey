@@ -73,6 +73,40 @@ pub fn highlight(path: &Path, text: &str) -> Option<(String, String)> {
     Some((syntax.name.clone(), html.finalize()))
 }
 
+/// Lines `from..=to` (1-based) of `text` as Pango markup in the dark theme's
+/// colours, for GTK labels. Plain escaped text when there is no grammar.
+pub fn pango_lines(path: &Path, text: &str, from: usize, to: usize) -> Vec<String> {
+    use syntect::easy::HighlightLines;
+    let lines: Vec<&str> = LinesWithEndings::from(text).collect();
+    let to = to.min(lines.len());
+    let escape = |t: &str| gtk::glib::markup_escape_text(t.trim_end_matches(['\n', '\r'])).to_string();
+    let plain = || lines[from.saturating_sub(1).min(to)..to].iter().map(|l| escape(l)).collect();
+    if text.len() > MAX_BYTES || lines.iter().any(|l| l.len() > MAX_LINE) {
+        return plain();
+    }
+    let Some(syntax) = grammar(path, lines.first().copied().unwrap_or_default()) else { return plain() };
+    static THEME: OnceLock<syntect::highlighting::Theme> = OnceLock::new();
+    let theme = THEME.get_or_init(|| two_face::theme::extra().get(EmbeddedThemeName::Nord).clone());
+    let mut h = HighlightLines::new(syntax, theme);
+    let mut out = Vec::new();
+    for (i, line) in lines[..to].iter().enumerate() {
+        let Ok(spans) = h.highlight_line(line, syntaxes()) else { return plain() };
+        if i + 1 < from {
+            continue;
+        }
+        out.push(
+            spans
+                .iter()
+                .map(|(style, t)| {
+                    let c = style.foreground;
+                    format!("<span foreground=\"#{:02x}{:02x}{:02x}\">{}</span>", c.r, c.g, c.b, escape(t))
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
 fn grammar(path: &Path, first_line: &str) -> Option<&'static SyntaxReference> {
     find(path, first_line).filter(|s| s.name != "Plain Text")
 }

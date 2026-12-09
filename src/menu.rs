@@ -39,6 +39,16 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 .codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
 .codey-shell { background-color: #282c34; }
+.codey-code-card { background-color: #2e3440; border: 1px solid rgba(255,255,255,.10); border-radius: 8px; padding-bottom: 8px; color: #d8dee9; }
+.codey-code-head { padding: 5px 10px; border-bottom: 1px solid rgba(255,255,255,.08); background-color: rgba(255,255,255,.03); border-radius: 8px 8px 0 0; }
+.codey-code-path { font-family: monospace; font-weight: 600; font-size: 0.92em; }
+.codey-code-range { font-family: monospace; font-size: 0.92em; color: #8d93a1; }
+.codey-code-body { padding: 6px 0 0 0; border-left: 3px solid #e8875f; margin: 6px 0 0 0; background-color: rgba(232,135,95,.12); }
+.codey-code-ln { font-family: monospace; color: #6b7280; padding: 0 10px 6px 8px; }
+.codey-code-text { font-family: monospace; padding: 0 12px 6px 0; }
+.codey-code-more { font-size: 0.9em; color: #8d93a1; padding: 4px 12px 0 12px; }
+.codey-bubble-tail { color: #e8875f; font-size: 13px; margin: 4px 0 -7px 22px; }
+.codey-bubble { background-color: #e8875f; color: #ffffff; border-radius: 10px; padding: 6px 11px; margin: 0 12px 0 12px; }
 .codey-shell-head { min-height: 40px; padding: 0 6px 0 12px; background-color: #323232; color: #f0f0f0; border-bottom: 1px solid #1f1f1f; }
 .codey-shell-title { font-weight: 700; }
 .codey-shell-folder { margin: 0 6px 0 8px; color: #a8a8a8; }

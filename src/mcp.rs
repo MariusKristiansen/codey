@@ -27,8 +27,9 @@ fn instructions() -> String {
         - Pages you make for the stage (HTML mockups, reports, comparison sheets) must follow the system theme: define colours with `prefers-color-scheme` and set an explicit background in both light and dark. Never a fixed white page; {name} usually runs dark.\n\
         - When you `ask` about entries, pass their numbers in `about` so they are marked decided and fold away once answered (default: the entry on the stage when you ask).\n\
         - To put a stage entry inline in your reply, write `⟦codey:#N⟧` on a line of its own in your message text (not in a tool call), where N is the number `show` returned (`present: quiet` is fine when the entry is only meant inline). codey draws the entry right under that line in the terminal, so {name} sees it where you talk about it: images as they are, videos playing muted on a loop, pages and documents as their preview. Clicking it opens the entry on the stage. The entry is the stage's snapshot, so overwriting the file later doesn't change what is shown.\n\
-        - To point {name} at code (where a change or bug is, the function you're discussing), use `open_file` with the path and line: it opens codey's files panel on that file, scrolled to the line and marking it.\n\
-        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool, and `codey open <file>[:line]` as `open_file`."
+        - When you talk about code in a reply, link it in your message text with `⟦codey:path:LINE-END \"comment\"⟧` (path relative to the session's folder or absolute; `:LINE`, `-END` and the comment are optional; keep the comment to one short sentence). On a line of its own the marker shows a highlighted snippet of those lines under it, with the comment as a speech bubble; inside a sentence it shows as a short link (file:lines). Either way, clicking it opens the files panel on the lines with the bubble. Use it where you explain where something happens, a bug, or a change you made, instead of bare `file:line` text. Inside a sentence, leave out the comment.\n\
+        - To open code yourself without waiting for a click, use `open_file` with the path, `line`, optional `end_line` and `comment`: it opens codey's files panel on that file, scrolled to and marking the lines.\n\
+        - From Bash, `codey show <file> [--title T]` does the same as the `show` tool, and `codey open <file>[:line[-end]] [--note N]` as `open_file`."
     )
 }
 
@@ -69,7 +70,9 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Absolute path of the file or folder" },
-                    "line": { "type": "integer", "description": "Optional 1-based line to scroll to and mark" }
+                    "line": { "type": "integer", "description": "Optional 1-based line to scroll to and mark" },
+                    "end_line": { "type": "integer", "description": "Optional last line of the range to mark (with line)" },
+                    "comment": { "type": "string", "description": "Optional short note shown as a speech bubble under the marked lines" }
                 },
                 "required": ["path"]
             }
@@ -116,7 +119,8 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
         "open_file" => {
             let path = s("path").ok_or("path is required")?;
             let line = args.get("line").and_then(|l| l.as_u64());
-            ipc::request(ipc::open_request(path, line))?;
+            let end = args.get("end_line").and_then(|l| l.as_u64());
+            ipc::request(ipc::open_request(path, line, end, s("comment")))?;
             Ok(format!("Opened {path} in the files panel."))
         }
         "ask" => {

@@ -1,4 +1,5 @@
 mod claude;
+mod codelink;
 mod doctor;
 mod fitbox;
 mod diff;
@@ -428,6 +429,8 @@ impl App {
             let weak_tab = Rc::downgrade(&tab);
             let weak_app = Rc::downgrade(self);
             let resolve_tab = weak_tab.clone();
+            let cwd_tab = weak_tab.clone();
+            let (code_app, code_tab) = (weak_app.clone(), weak_tab.clone());
             gaps.connect(
                 Box::new(move |n| {
                     let tab = resolve_tab.upgrade()?;
@@ -444,6 +447,14 @@ impl App {
                 Box::new(move |id| {
                     if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
                         app.stage_open(&tab, id);
+                    }
+                }),
+                Box::new(move || cwd_tab.upgrade().map(|t| t.record.borrow().cwd.clone()).unwrap_or_default()),
+                Box::new(move |code| {
+                    let (Some(app), Some(tab)) = (code_app.upgrade(), code_tab.upgrade()) else { return };
+                    let path = code.resolve(&tab.record.borrow().cwd.clone());
+                    if let Err(e) = app.files_open(&tab, &path, code.line, code.end, code.note.as_deref(), None) {
+                        eprintln!("codey: {e}");
                     }
                 }),
             );

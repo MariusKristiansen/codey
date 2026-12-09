@@ -66,6 +66,8 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .code .ln { color: var(--dim); text-align: right; padding: 6px 10px 6px 10px; user-select: none; opacity: .7; border-right: 1px solid var(--line); }
 .code .tx { padding: 6px 12px; tab-size: 4; }
 .mark { position: absolute; left: 0; right: 0; pointer-events: none; background: color-mix(in srgb, var(--accent) 22%, transparent); border-left: 3px solid var(--accent); }
+.bubble { position: absolute; z-index: 2; max-width: min(520px, calc(100vw - 80px)); margin-top: 8px; padding: 7px 11px; border-radius: 10px; background: var(--accent); color: #fff; font: 13px/1.4 system-ui, sans-serif; white-space: pre-wrap; box-shadow: 0 3px 12px rgba(0,0,0,.35); pointer-events: none; }
+.bubble::before { content: ""; position: absolute; top: -6px; left: 14px; border: 6px solid transparent; border-top: 0; border-bottom-color: var(--accent); }
 .gm { position: absolute; width: 4px; pointer-events: none; }
 .gm.add { background: var(--add); } .gm.mod { background: var(--mod); }
 .gm.del { width: 0; height: 0 !important; border-left: 6px solid var(--del); border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
@@ -113,7 +115,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   const post = m => window.webkit.messageHandlers.codey.postMessage(JSON.stringify(m));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   let data = null, root = null, tree = null, open = new Set(), current = null, rendered = true, preview = null;
-  let frame = null, pending = null, line = null, anchor = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
+  let frame = null, pending = null, line = null, end = null, note = null, anchor = null, scope = 'all', vmode = 'file', diff = null, commitsOpen = false, shown = null;
 
   const changes = () => diff && !diff.error && diff.selected === root ? diff : null;
   const changed = path => changes()?.files.find(f => f.path === path) || null;
@@ -293,9 +295,9 @@ tr.meta td { color: var(--dim); font-style: italic; }
 
   function visit() {
     if (travelling || !current) return;
-    const e = { root, path: current, vmode, anchor, line };
+    const e = { root, path: current, vmode, anchor, line, end, note };
     const c = past[at];
-    if (c && c.root === e.root && c.path === e.path && c.anchor === e.anchor && c.line === e.line) { past[at] = e; return; }
+    if (c && c.root === e.root && c.path === e.path && c.anchor === e.anchor && c.line === e.line && c.end === e.end && c.note === e.note) { past[at] = e; return; }
     past = past.slice(0, at + 1);
     past.push(e);
     if (past.length > 200) past.shift();
@@ -315,7 +317,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     pending = null;
     travelling = true;
     const samePage = e.path === current && e.vmode === vmode && frame?.isConnected && preview?.path === e.path && preview.kind === 'markdown' && rendered;
-    current = e.path; vmode = e.vmode; line = e.line || null; anchor = e.anchor || null;
+    current = e.path; vmode = e.vmode; line = e.line || null; end = e.end || null; note = e.note || null; anchor = e.anchor || null;
     if (anchor) rendered = true;
     if (scope === 'changes' && !changed(current)) setScope('all');
     expandTo(current);
@@ -329,6 +331,8 @@ tr.meta td { color: var(--dim); font-style: italic; }
   function select(path, mode) {
     current = path;
     line = null;
+    end = null;
+    note = null;
     anchor = null;
     const f = changed(path);
     vmode = mode || (f && (scope === 'changes' || f.status === 'D') ? 'diff' : 'file');
@@ -347,6 +351,8 @@ tr.meta td { color: var(--dim); font-style: italic; }
     if (scope === 'changes' && !changed(r.path)) setScope('all');
     current = r.path;
     line = r.line || null;
+    end = line && r.end > line ? r.end : null;
+    note = line ? r.note || null : null;
     anchor = r.anchor || null;
     if (line) rendered = false;
     if (anchor) rendered = true;
@@ -510,10 +516,17 @@ tr.meta td { color: var(--dim); font-style: italic; }
     }
     if (line) {
       const mark = el('div', 'mark');
+      const last = Math.min(end || line, lines.length);
       mark.style.top = `${at(line)}px`;
-      mark.style.height = `${lh}px`;
+      mark.style.height = `${(last - line + 1) * lh}px`;
       code.append(mark);
-      if (first) body.scrollTop = Math.max(0, at(line) - body.clientHeight / 3);
+      if (note) {
+        const b = el('div', 'bubble', note);
+        b.style.left = `${ln.offsetWidth + 8}px`;
+        b.style.top = `${at(last + 1)}px`;
+        code.append(b);
+      }
+      if (first) body.scrollTop = Math.max(0, at(line) - body.clientHeight / 4);
     } else if (first && f && !f.binary) {
       const m = gutter(f)[0];
       if (m) body.scrollTop = Math.max(0, at(m.line) - body.clientHeight / 3);
