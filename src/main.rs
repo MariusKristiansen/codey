@@ -14,6 +14,7 @@ mod float;
 mod ipc;
 mod mcp;
 mod menu;
+mod narrate;
 mod pane;
 mod record;
 mod search;
@@ -93,6 +94,7 @@ struct Win {
     restart_banner: adw::Banner,
     doctor_banner: adw::Banner,
     pointer: cursor::Pointer,
+    caption: gtk::Label,
 }
 
 struct App {
@@ -1172,6 +1174,15 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     let pointer = cursor::Pointer::new();
     let layers = gtk::Overlay::new();
     layers.set_child(Some(&toolbar));
+    let caption = gtk::Label::new(None);
+    caption.add_css_class("codey-caption");
+    caption.set_halign(gtk::Align::Center);
+    caption.set_valign(gtk::Align::End);
+    caption.set_can_target(false);
+    caption.set_wrap(true);
+    caption.set_max_width_chars(70);
+    caption.set_justify(gtk::Justification::Center);
+    layers.add_overlay(&caption);
     layers.add_overlay(pointer.widget());
     let window = adw::ApplicationWindow::builder()
         .application(&app.gapp)
@@ -1188,6 +1199,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         restart_banner: restart_banner.clone(),
         doctor_banner: doctor_banner.clone(),
         pointer,
+        caption,
     });
     app.windows.borrow_mut().push(win.clone());
 

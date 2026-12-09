@@ -54,6 +54,8 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-shell-folder { margin: 0 6px 0 8px; color: #a8a8a8; }
 .codey-shell-button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 6px; color: #f0f0f0; }
 .codey-shell-button.codey-shell-on { background-color: rgba(255,255,255,.15); }
+.codey-caption { background-color: rgba(12,14,18,.82); color: #f4f4f4; font-size: 21px; font-weight: 500; padding: 9px 20px; border-radius: 10px; margin-bottom: 110px; opacity: 0; transition: opacity 180ms ease-out; }
+.codey-caption.shown { opacity: 1; }
 ";
 
 pub const TAB_WIDTH: i32 = 200;

@@ -3,7 +3,9 @@
 //! so everything on screen is genuine while every reply comes from the scene.
 
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use crate::narrate::{self, Line, Voice};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -311,7 +313,47 @@ fn type_text(uid: &str, text: &str, ms: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>) -> Result<(), String> {
+/// The narrator's lines, and when each was said in the recording.
+struct Narration {
+    lines: HashMap<String, Line>,
+    recording: Option<Instant>,
+    said: Vec<(f64, PathBuf)>,
+    current: Arc<AtomicU64>,
+}
+
+impl Narration {
+    /// Show the line's captions in time with it, from a thread; a newer line
+    /// takes over the captions.
+    fn say(&mut self, uid: &str, text: &str) -> Result<f64, String> {
+        let line = self.lines.get(text).ok_or("a line that wasn't voiced")?;
+        if let Some(start) = self.recording {
+            self.said.push((start.elapsed().as_secs_f64(), line.mp3.clone()));
+        }
+        let me = self.current.fetch_add(1, Ordering::SeqCst) + 1;
+        let (current, phrases, uid, begin) = (self.current.clone(), line.phrases.clone(), uid.to_string(), Instant::now());
+        let length = line.length;
+        std::thread::spawn(move || {
+            let caption = |text: &str| current.load(Ordering::SeqCst) == me && crate::ipc::request_tab(&uid, json!({ "cmd": "caption", "text": text })).is_ok();
+            let until = |t: f64| std::thread::sleep(Duration::from_secs_f64((t - begin.elapsed().as_secs_f64()).max(0.0)));
+            for (i, (start, end, text)) in phrases.iter().enumerate() {
+                until(*start);
+                if !caption(text) {
+                    return;
+                }
+                let next = phrases.get(i + 1).map_or(length, |p| p.0);
+                if next - end > 0.6 {
+                    until(end + 0.3);
+                    caption("");
+                }
+            }
+            until(length);
+            caption("");
+        });
+        Ok(length)
+    }
+}
+
+fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>, narration: &mut Narration) -> Result<(), String> {
     let ipc = |req: Value| -> Result<Value, String> {
         let reply = crate::ipc::request_tab(uid, req)?;
         if reply["ok"] == false {
@@ -357,11 +399,22 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>) -> Re
             return Ok(());
         }
     }
+    if let Some(text) = step["say"].as_str() {
+        let length = narration.say(uid, text)?;
+        if step["wait"].as_bool() != Some(false) {
+            std::thread::sleep(Duration::from_secs_f64(length + step["pause"].as_f64().unwrap_or(0.4)));
+        }
+        return Ok(());
+    }
     if let Some(rec) = step["record"].as_str() {
         if rec == "stop" {
-            ipc(json!({ "cmd": "record-stop" }))?;
+            stop_recording(uid, narration)?;
         } else {
-            ipc(json!({ "cmd": "record", "path": expand(rec, Path::new(".")), "fps": step["fps"].as_u64().unwrap_or(30) }))?;
+            let path = expand(rec, Path::new("."));
+            ipc(json!({ "cmd": "record", "path": path, "fps": step["fps"].as_u64().unwrap_or(30) }))?;
+            narration.recording = Some(Instant::now());
+            narration.said.clear();
+            RECORDING.with(|r| *r.borrow_mut() = Some(path));
         }
         return Ok(());
     }
@@ -420,6 +473,43 @@ fn run_step(step: &Value, uid: &str, cwd: &str, model: &Arc<Mutex<Model>>) -> Re
     Err(format!("unknown step: {step}"))
 }
 
+thread_local! {
+    static RECORDING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Stop the recording and mix in what the narrator said.
+fn stop_recording(uid: &str, narration: &mut Narration) -> Result<String, String> {
+    let reply = crate::ipc::request_tab(uid, json!({ "cmd": "record-stop" }))?;
+    if reply["ok"] == false {
+        return Err(reply["error"].as_str().unwrap_or("recording failed").to_string());
+    }
+    narration.recording = None;
+    if let Some(path) = RECORDING.with(|r| r.borrow_mut().take()) {
+        narrate::mix(&path, &narration.said)?;
+    }
+    Ok(reply["result"].as_str().unwrap_or_default().to_string())
+}
+
+/// Every line the scene's narrator says, voiced (or taken from the cache).
+fn voice_lines(scene: &Value, verbose: bool) -> Result<HashMap<String, Line>, String> {
+    let voice = Voice {
+        name: scene["voice"].as_str().unwrap_or("Puck").to_string(),
+        style: scene["style"].as_str().unwrap_or_default().to_string(),
+    };
+    let mut lines = HashMap::new();
+    for step in scene["steps"].as_array().into_iter().flatten() {
+        if let Some(text) = step["say"].as_str()
+            && !lines.contains_key(text)
+        {
+            if verbose && !narrate::cached(text, &voice) {
+                eprintln!("codey demo: voicing {text:?}");
+            }
+            lines.insert(text.to_string(), narrate::line(text, &voice)?);
+        }
+    }
+    Ok(lines)
+}
+
 pub fn cli(args: &[String]) -> Result<String, String> {
     let verbose = args.iter().any(|a| a == "--verbose");
     let file = args.iter().find(|a| !a.starts_with("--")).ok_or(USAGE)?;
@@ -429,6 +519,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     let cwd = expand(scene["cwd"].as_str().unwrap_or("."), &base);
     let config = state_dir().join("claude");
     seed_config(&config, &cwd)?;
+    let mut narration = Narration { lines: voice_lines(&scene, verbose)?, recording: None, said: Vec::new(), current: Arc::default() };
 
     let model = Arc::new(Mutex::new(Model {
         title: scene["title"].as_str().unwrap_or("Demo").to_string(),
@@ -465,20 +556,24 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     wait_for(&uid, "Claude Code to start", Duration::from_secs(60), |t| t["hooks"] == true)?;
     std::thread::sleep(Duration::from_secs_f64(scene["settle"].as_f64().unwrap_or(1.0)));
 
-    let recording = scene["record"].as_str().map(|r| expand(r, &base));
-    if let Some(path) = &recording {
-        crate::ipc::request_tab(&uid, json!({ "cmd": "record", "path": path, "fps": scene["fps"].as_u64().unwrap_or(30) }))?;
+    if let Some(path) = scene["record"].as_str().map(|r| expand(r, &base)) {
+        let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "record", "path": path, "fps": scene["fps"].as_u64().unwrap_or(30) }))?;
+        if reply["ok"] == false {
+            return Err(reply["error"].as_str().unwrap_or("recording failed").to_string());
+        }
+        narration.recording = Some(Instant::now());
+        RECORDING.with(|r| *r.borrow_mut() = Some(path));
     }
     let played = scene["steps"].as_array().into_iter().flatten().enumerate().try_for_each(|(i, step)| {
         if verbose {
             eprintln!("codey demo: step {}: {step}", i + 1);
         }
-        run_step(step, &uid, &cwd, &model).map_err(|e| format!("step {}: {e}", i + 1))
+        run_step(step, &uid, &cwd, &model, &mut narration).map_err(|e| format!("step {}: {e}", i + 1))
     });
-    if recording.is_some() {
-        let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "record-stop" }))?;
+    if RECORDING.with(|r| r.borrow().is_some()) {
+        let saved = stop_recording(&uid, &mut narration)?;
         if verbose {
-            eprintln!("codey demo: {}", reply["result"].as_str().or(reply["error"].as_str()).unwrap_or_default());
+            eprintln!("codey demo: {saved}");
         }
     }
     played?;

@@ -389,6 +389,17 @@ impl App {
                 self.record_stop(move |res| reply_later(conn, done_json(res)));
                 None
             }
+            "caption" => {
+                let Some(win) = self.win_of(&tab.page) else { return err("the tab has no window".into()) };
+                let text = req["text"].as_str().unwrap_or_default();
+                if text.is_empty() {
+                    win.caption.remove_css_class("shown");
+                } else {
+                    win.caption.set_text(text);
+                    win.caption.add_css_class("shown");
+                }
+                Some(json!({ "ok": true }))
+            }
             "cursor" => {
                 let conn = conn.clone();
                 let op = req["op"].as_str().unwrap_or("move").to_string();
