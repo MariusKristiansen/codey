@@ -138,5 +138,5 @@ three tabs, each resuming its session.
 - **Voice:** Gemini TTS "Puck" (calm, warm demo narrator).
 - **Captions on**, for people watching muted.
 - **Title card** (`title/title.html`, rendered to `title/title.png`): the codey logo, "codey" and "A terminal made for Claude Code" on the terminal's dark grey; it holds 4 s and fades into the recording.
-- **Music:** *Deep Space Drift* (Rolf's track), under the whole video at 15% volume, fading in and out.
+- **Music:** *Deep Space Drift*, under the whole video at 15% volume, fading in and out.
 - **Finishing:** `demo/finish.sh [music] [output]` joins the title card, the approved take (`final-take.mp4`, a copy of a good `video.mp4`; faded out over its last 1.5 s) and the music into `demo/codey.mp4`.

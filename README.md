@@ -2,7 +2,148 @@
 
 # codey
 
-A terminal for Claude Code sessions: browser-style tabs that come back after a restart.
+**A terminal made for Claude Code, on the Linux desktop.**
+
+codey is a GTK 4 / libadwaita terminal where every tab is a [Claude Code](https://docs.claude.com/en/docs/claude-code) session. Tabs come back after a restart, with their sessions resumed, and a panel beside the terminal (the *stage*) shows what Claude makes: screenshots, mockups, pages, video, and questions you answer with a click.
+
+![codey: Claude Code in the terminal, with its question and mockups on the stage](assets/screenshot.png)
+
+- **Tabs are sessions.** Close the window and open it again: every tab is back, each resuming its session in its folder. Tabs show the session's name and a spinner while Claude works, and a tab that finishes while you look elsewhere is marked.
+- **The stage.** Claude gets tools to put images, video, HTML, PDF and Markdown on a panel next to the terminal, to ask you to choose between options (with a picture each), and to take your notes: mark a spot on an image, write a note, and it goes into Claude's prompt.
+- **Code and pictures inline.** When Claude links to code, the lines show right in the conversation with its comment beside them; one click opens the file. Stage entries can sit inline in Claude's reply too.
+- **Files and changes.** A files panel shows the repositories the session works in and everything the branch has changed, as files or as a diff.
+- **A shell next to Claude.** A terminal panel per tab, in the tab's folder.
+- **Sessions menu and search** over all your Claude Code sessions, including what was said in them, and an optional GNOME Shell extension with the tabs in the top bar.
+
+codey is an independent project, not made by or affiliated with Anthropic. It runs the `claude` command you already have and doesn't change how Claude Code works outside codey. It's open source under the [MIT license](LICENSE).
+
+## Install
+
+### Requirements
+
+- **Linux** with a recent GTK desktop (developed on GNOME under Wayland; X11 works too).
+- **[Claude Code](https://docs.claude.com/en/docs/claude-code)** installed, with `claude` on your `PATH` and logged in. codey starts `claude` through your login shell (`$SHELL -ic`), so a `claude` installed with nvm is found too.
+- **Rust** 1.85 or newer, to build it (install with [rustup](https://rustup.rs)).
+- **GTK 4.18, libadwaita 1.6, VTE 0.76 (GTK 4) and WebKitGTK 6.0 2.48** or newer, with their development files. Ubuntu 25.04 and Fedora 42 and later have them:
+
+  ```sh
+  # Ubuntu / Debian
+  sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libwebkitgtk-6.0-dev
+  # Fedora
+  sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel vte291-gtk4-devel webkitgtk6.0-devel
+  ```
+
+- **Optional:** `ffmpeg` (preview frames for videos on the stage) and `git` (the files panel's branch and changes; you have it already if you use Claude Code on repositories).
+
+### Build and install
+
+```sh
+git clone https://github.com/rlunder/codey.git
+cd codey
+cargo install --path . --locked
+```
+
+This puts `codey` in `~/.cargo/bin`. To start it from your desktop's app grid, add the launcher and the icons:
+
+```sh
+cp codey.desktop ~/.local/share/applications/
+install -Dm644 assets/icon/io.github.codey.svg ~/.local/share/icons/hicolor/scalable/apps/io.github.codey.svg
+install -Dm644 assets/icon/io.github.codey-symbolic.svg ~/.local/share/icons/hicolor/symbolic/apps/io.github.codey-symbolic.svg
+```
+
+The launcher runs `codey` by name, so `~/.cargo/bin` must be on the `PATH` your desktop session sees (rustup sets this up for login shells; log out and in once after installing Rust).
+
+### Updating
+
+```sh
+cd codey
+git pull
+cargo install --path . --locked
+```
+
+Then restart codey. Your tabs come back. From inside a codey tab, `codey restart` does it for you: it waits until every other tab's Claude is idle, then restarts on the new build (see [Restarting on a new build](#restarting-on-a-new-build)).
+
+### Uninstalling
+
+```sh
+cargo uninstall codey
+rm ~/.local/share/applications/codey.desktop ~/.local/share/icons/hicolor/*/apps/io.github.codey*.svg
+rm -r ~/.local/state/codey ~/.cache/codey ~/.config/codey   # tabs, stage history, search index, settings
+```
+
+Your Claude Code sessions are Claude Code's own (in `~/.claude`); codey never deletes them.
+
+## Getting started
+
+Start **codey** from the app grid, or run `codey` in a terminal. The first tab starts a Claude Code session in your home folder.
+
+- **New session:** Ctrl+Shift+T opens a new tab in the current tab's folder; Ctrl+Shift+O asks for a folder. The arrow on the New session button opens the **sessions menu** (Ctrl+Shift+F): your open tabs, recent sessions and a search field. Click a recent session to resume it in a new tab.
+- **Close a tab:** `/exit` in Claude, or Ctrl+Shift+W. Closing the *window* keeps the tabs for next time.
+- **If Claude ends unexpectedly**, the tab stays with a note; Ctrl+Shift+R restarts the session.
+- **Panels:** the slim strip on the right edge of each tab has three buttons: the **stage** (Ctrl+Shift+P), the **files** (Ctrl+Shift+E for all files, Ctrl+Shift+D for changes) and a **terminal** (Ctrl+`). A panel slides in over the terminal and away again when you click back into it; its pin docks it beside the terminal instead.
+- **Let Claude use the stage:** sessions started in codey get codey's tools and are told about them, so just ask, for example *"sketch three options and let me pick"* or *"show me a screenshot"*. You can also put files there yourself: `codey show picture.png` from the terminal panel.
+- **Point at things:** on a stage image, press **Mark**, drag a box and type a note; on a code card or link in Claude's reply, click to open the file on those lines.
+- **Drag tabs** out of the tab bar into a window of their own, and between windows.
+
+Everything else is in the [reference](#reference) below. If something seems off, run `codey doctor`: it checks the Claude Code internals codey relies on and says what doesn't match.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Ctrl+Shift+T | New session in the current tab's folder |
+| Ctrl+Shift+O | New session in a folder you pick (also in the sessions menu) |
+| Ctrl+Shift+W | Close tab |
+| Ctrl+Shift+R | Restart an ended session |
+| Ctrl+Shift+C / V | Copy / paste |
+| Ctrl+Shift+P | Open or close the stage panel |
+| Ctrl+Shift+E | Files panel on All files (again: close) |
+| Ctrl+Shift+D | Files panel on Changes (again: close) |
+| Ctrl+` | Open or close the terminal panel |
+| Alt+← / Alt+→, mouse back/forward | Back and forward in the files panel |
+| Ctrl+Shift+F | Sessions menu and search |
+| Ctrl+Shift+A | List of all tabs (also the ▾ at the end of the tab bar) |
+| Shift+Enter | Newline in the Claude prompt |
+| Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
+
+## Settings
+
+Optional, in `~/.config/codey/config.json`:
+
+```json
+{
+  "font": "Monospace 11",
+  "claude_args": ["--enable-auto-mode"],
+  "scrollback_lines": 100000,
+  "stage_max_gb": 5,
+  "stage_keep_per_tab": 10,
+  "stage_orphan_days": 14,
+  "stage_max_file_gb": 1
+}
+```
+
+- `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
+- `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
+
+codey keeps its tabs in `~/.local/state/codey/tabs.json`. Each time the number of tabs drops, the previous state is saved in `~/.local/state/codey/history/<unix-time>.json` (the last 30); copy one over `tabs.json` while codey is closed to get those tabs back.
+
+## GNOME Shell extension (optional)
+
+`gnome-extension/` adds codey to GNOME's top bar (GNOME 50): a menu with your open tabs (with a "working…" mark), recent sessions, New session and Show codey, a count of working sessions on the icon, and one chip per codey tab next to it (yellow while working, orange when it needs you). Install it once, then log out and in (Wayland only looks for new extensions at login):
+
+```sh
+ln -s "$PWD/gnome-extension" ~/.local/share/gnome-shell/extensions/codey@rlunder
+gnome-extensions enable codey@rlunder
+```
+
+(Run it from the `codey` folder you cloned.) The extension runs `codey --list-json`, `codey --session <id>` and `codey --new`, so `codey` must be on the desktop's `PATH`.
+
+---
+
+# Reference
+
+## Tabs and sessions
 
 - Every tab is a Claude Code session. On start, codey reopens the tabs it had, resuming each session with `claude --resume <id>` in its folder.
 - Closing the window keeps the tabs. `/exit` (a clean exit) or Ctrl+Shift+W closes a tab.
@@ -50,8 +191,6 @@ Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the con
 
 ## The stage
 
-The app icon is `assets/icon/io.github.codey.svg` (symbolic: `io.github.codey-symbolic.svg`, also bundled in the extension); install both into `~/.local/share/icons/hicolor/{scalable,symbolic}/apps/`.
-
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.
 
 - Claude puts things there with its `show`, `watch` and `ask` tools (and opens files in the files panel with `open_file`). codey starts every session with `--mcp-config` pointing at `codey mcp`, so sessions inside codey get these tools, plus instructions telling them to use the stage, and nothing else changes for sessions elsewhere. From Bash: `codey show <file> [--title T]`, `codey watch <file>`, `codey ask <question> <option> <option> ...` (option: `label` or `label::image.png`), `codey open <file>[:line[-end]] [--note N]`. Tabs carry `CODEY_TAB` and `CODEY_SOCKET` in their environment.
@@ -68,7 +207,7 @@ Each tab has a pane next to the terminal called the stage, where Claude shows it
 - **Inline items (prototype):** a line `⟦codey:#N⟧` in Claude's reply stays one line for Claude Code, but codey hides the marker's text, opens a gap under it and draws stage entry N there: images as they are, videos playing muted on a loop with GTK's controls on hover (play/pause, seek, volume; paused automatically while the marker is off screen, and a video you pause stays paused), pages and documents as their preview thumbnail; at most 320 px high and 60 % of the width. Text above the marker is drawn shifted up by the gap, so the newest output stays where Claude Code put it; but while there are empty rows below the marker (the space above the prompt box in a short session), the text between the gap and them moves down into them instead, so nothing scrolls out of view needlessly. The item is the entry's snapshot, so a file overwritten later doesn't change it. An entry marked more than once shows at its newest marker. Clicking the item (outside a video's controls) opens the entry on the stage; anywhere else, the gaps close while the button is held so text selection lines up, and open again on release. The MCP instructions teach sessions the marker. Videos decode in software: GStreamer's NVIDIA decoders stall inside GTK on this driver, so codey ranks them out in its own process at startup (`src/gst.rs`); the stage and programs in the terminal keep them.
 - **Code links:** `⟦codey:path:12-20 "comment"⟧` in Claude's reply (path relative to the tab's folder or absolute; the lines and the comment are optional). On a line of its own, codey hides the marker's text and opens a gap under it with a card: the file and range, the lines highlighted in the panel's dark theme (up to 16, then "… N more lines"), and the comment as a speech bubble; the card follows the file when it changes. Inside a sentence, the marker's cells are covered and a short underlined link (`file.rs:12-20`) is drawn in its place, with the comment as its tooltip; the rest of the row is drawn moved left to close up the marker's leftover width (Claude Code still owns the line, so its end is left ragged). A click on either opens the files panel on the file with the lines marked and the comment in a bubble under them. The MCP instructions teach sessions the marker (`src/codelink.rs`, drawn by `src/gapview.rs`).
 - Safety: pages on the stage can't read files from script and have no network (all requests go to a dead proxy). Messages from the stage page need a token that shown pages can't read. WebKit's sandbox can read only `/tmp` and codey's media folder, which is why videos are always copied.
-- `CODEY_DEBUG=1` logs every message the stage page sends and every hook event. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`; `--panel files` for the files panel), `codey debug errors` lists script errors the page reported, `codey debug screen` prints the tab's terminal text, `codey debug feed <text>` writes text into the tab's terminal display (`\n` for line breaks; display only, nothing reaches the program), `codey debug type <text>` sends text to the program as if typed (`\n` is Enter), `codey debug cursor move|click|hide '<target json>' [ms]` drives the demo pointer (targets as in [demo scenes](#demo-scenes)), `codey debug record <file.mp4> [fps]` and `codey debug record stop` record the window (as in [demo scenes](#demo-scenes)), and `codey debug shot <png>` renders the whole window to a PNG (waiting a frame or more while a page is being resized, which renders empty), plus `<name>-popoverN.png` for each open popover (rendered by GTK with the real theme, which Broadway does not match). `codey debug --help` lists them.
+- `CODEY_DEBUG=1` logs every message the stage page sends and every hook event. Without restarting: `codey debug js '<expression>'` evaluates in your tab's stage page (e.g. `codey debug js 'mode'`; `--panel files` for the files panel), `codey debug errors` lists script errors the page reported, `codey debug screen` prints the tab's terminal text, `codey debug feed <text>` writes text into the tab's terminal display (`\n` for line breaks; display only, nothing reaches the program), `codey debug type <text>` sends text to the program as if typed (`\n` is Enter), `codey debug cursor move|click|hide '<target json>' [ms]` drives the demo pointer (targets as in [demo scenes](#demo-scenes-and-recordings)), `codey debug record <file.mp4> [fps]` and `codey debug record stop` record the window (as in [demo scenes](#demo-scenes-and-recordings)), and `codey debug shot <png>` renders the whole window to a PNG (waiting a frame or more while a page is being resized, which renders empty), plus `<name>-popoverN.png` for each open popover (rendered by GTK with the real theme, which Broadway does not match). `codey debug --help` lists them.
 - Cancelling the call on Claude's side removes the question. The MCP server handles calls concurrently, so a pending `ask` never blocks `show`.
 
 ## The files panel
@@ -109,13 +248,19 @@ Claude can point you at code: the `open_file` MCP tool (or `codey open <file>[:l
 
 A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder the first time the panel opens. It keeps running while the panel is hidden, so Ctrl+` flips between Claude and the shell without losing what is in it; pin it to keep both side by side. It uses the same font, colours, scrollback and zoom as the Claude terminal, and has `CODEY_TAB` and `CODEY_SOCKET` set, so `codey show` and `codey open` from it act on this tab. Exiting the shell closes the panel; the next open starts a fresh one. Closing the tab ends the shell.
 
-## Demo scenes
+# Development
+
+`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
+
+Working on the GNOME extension: `gnome-extension/tools/deploy.sh` hot-reloads changes to its `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
+
+## Demo scenes and recordings
 
 `codey demo <scene.json> [--verbose]` plays a scripted session in a new tab, for recording demos. The tab runs the real Claude Code, so its screen, spinner, tool calls and timing are genuine, but the model behind it is a fake one inside the `codey demo` process: Claude Code is started with `ANTHROPIC_BASE_URL` pointing at it, and every reply comes from the scene. Tool calls in the scene really run (a `Read` reads the file, `mcp__codey__show` puts it on the stage), and nothing is sent to Anthropic. Demo tabs use their own Claude config folder (`~/.local/state/codey/demo/claude`, first-run dialogs answered, the scene's folder trusted), so demo sessions never appear in `~/.claude`, and they are never saved with the other tabs.
 
 ```json
 {
-  "cwd": "~/repos-private/codey",
+  "cwd": "~/src/codey",
   "name": "codey",
   "title": "Code-link marker parsing",
   "steps": [
@@ -148,68 +293,4 @@ A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder t
 - **Conditions:** `"unless_open": "stage"` (or `files`, `terminal`) on a step skips it when that panel is showing, for a click on a panel button that should only ever open it (a timed pop-up may or may not still be open). `"if_open": "stage"` is the reverse, for a click that should only ever close it.
 - **Other steps:** `{"wait": s}`, `{"type": text}` (type without Enter), `{"keys": raw}` (raw input, e.g. `"\r"` or `"\u001b"`), `{"action": name}` (a window action such as `toggle-files`), `{"js": expr, "panel": "files"}` (evaluate in the stage or a panel page), `{"run": shell, "background": bool}` (in the scene's folder, with `CODEY_TAB` set to the demo tab, so `codey show`/`codey open`/`codey ask` act on it).
 
-## Keys
-
-| Key | Action |
-|---|---|
-| Ctrl+Shift+T | New session in the current tab's folder |
-| Ctrl+Shift+O | New session in a folder you pick (also in the sessions menu) |
-| Ctrl+Shift+W | Close tab |
-| Ctrl+Shift+R | Restart an ended session |
-| Ctrl+Shift+C / V | Copy / paste |
-| Ctrl+Shift+P | Open or close the stage panel |
-| Ctrl+Shift+E | Files panel on All files (again: close) |
-| Ctrl+Shift+D | Files panel on Changes (again: close) |
-| Ctrl+` | Open or close the terminal panel |
-| Alt+← / Alt+→, mouse back/forward | Back and forward in the files panel |
-| Ctrl+Shift+F | Sessions menu and search |
-| Ctrl+Shift+A | List of all tabs (also the ▾ at the end of the tab bar) |
-| Shift+Enter | Newline in the Claude prompt |
-| Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
-
-## Files
-
-- State: `~/.local/state/codey/tabs.json`
-- History: `~/.local/state/codey/history/<unix-time>.json`, the previous state each time the number of tabs drops (last 30). Copy one over `tabs.json` while codey is closed to get those tabs back.
-- Config (optional): `~/.config/codey/config.json`
-
-```json
-{
-  "font": "Monospace 11",
-  "claude_args": ["--enable-auto-mode"],
-  "scrollback_lines": 100000,
-  "stage_max_gb": 5,
-  "stage_keep_per_tab": 10,
-  "stage_orphan_days": 14,
-  "stage_max_file_gb": 1
-}
-```
-
-`claude_args` are used for new tabs; restored tabs reuse the flags their session was started with.
-
-## Development
-
-`CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
-
-## Build
-
-Needs `libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libwebkitgtk-6.0-dev`.
-
-```
-cargo install --path .
-cp codey.desktop ~/.local/share/applications/
-```
-
-## GNOME Shell extension
-
-`gnome-extension/` is a top-bar menu (`codey@rlunder`, GNOME 50): open tabs with a "working…" mark, recent sessions (newest first, titled by `/rename` name or Claude's own title, marked "open in another terminal" if running outside codey; clicking those switches to that window instead of opening a second copy), New session, Show codey. The panel icon shows how many sessions are working. It shells out to `codey --list-json`, `codey --session <id>` and `codey --new`, so all logic lives in codey.
-
-Install once, then log in again (Wayland only scans for new extensions at login):
-
-```
-ln -s ~/repos-private/codey/gnome-extension ~/.local/share/gnome-shell/extensions/codey@rlunder
-gnome-extensions enable codey@rlunder
-```
-
-After that, `gnome-extension/tools/deploy.sh` hot-reloads changes to `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
+The demo video itself is made with these: `demo/` has its scene generator (`video.py`), the example project it uses (`breeze`), a script to reset the demo folders before a take (`prep.sh`) and one to add the title card and music (`finish.sh`); `demo/script.md` is the script.

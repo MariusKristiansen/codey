@@ -3,7 +3,8 @@
 The example is breeze, a small made-up weather app (demo/breeze): Claude's
 edits are the diff from breeze/before to breeze/after, split into Edit calls
 against ~/demo/breeze, and its pictures come from breeze/render.sh.
-Run demo/prep.sh before every take, then `codey demo demo/video.json`.
+Run it, then demo/prep.sh before every take, then `codey demo demo/video.json`
+(video.json holds your home folder's paths, so it is not committed).
 """
 import difflib
 import json
