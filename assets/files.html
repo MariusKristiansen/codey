@@ -58,6 +58,10 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .row:hover { background: var(--chrome); }
 .row.on { background: var(--sel); }
 .row .tw { width: 14px; flex: 0 0 14px; text-align: center; color: var(--dim); font-size: 10px; }
+.row .ic { flex: 0 0 22px; width: 22px; height: 14px; display: inline-grid; place-items: center; }
+.row .ic.badge { box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); font: 700 8px/1 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing: -.2px; overflow: hidden; }
+@media (prefers-color-scheme: light) { .row .ic.badge { color: color-mix(in srgb, var(--c) 65%, black); } }
+.row .ic svg { width: 16px; height: 16px; }
 .row .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.dir .nm { font-weight: 600; }
 .row .st { margin-left: auto; padding-left: 6px; font: 700 11px ui-monospace, monospace; }
@@ -202,10 +206,56 @@ tr.meta td { color: var(--dim); font-style: italic; }
     return top;
   }
 
+  const ICONS = (() => {
+    const m = {};
+    const add = (keys, label, color) => { for (const k of keys.split(' ')) m[k] = [label, color]; };
+    add('rs', 'RS', '#dea584'); add('cs csx', 'C#', '#c27fe8'); add('csproj fsproj vbproj sln props targets nuspec', 'PRJ', '#b08ae0');
+    add('cshtml razor', '@', '#c27fe8'); add('resx', 'RES', '#b08ae0'); add('fs fsx', 'F#', '#4fa3d8');
+    add('md markdown mdx', 'MD', '#5aaee0'); add('json jsonc json5', '{}', '#d6c94a'); add('toml', 'TML', '#d08b55');
+    add('yaml yml', 'YML', '#e86a5f'); add('xml xaml axaml plist', 'XML', '#e8a33d'); add('svg', 'SVG', '#ffb13b');
+    add('html htm', '<>', '#ef6a45'); add('css scss sass less', '#', '#a07ce8'); add('js mjs cjs', 'JS', '#e8d44d');
+    add('jsx', 'JSX', '#61dafb'); add('ts mts cts', 'TS', '#4a9df8'); add('tsx', 'TSX', '#4a9df8');
+    add('py pyi', 'PY', '#5b9bd5'); add('go', 'GO', '#2fc0e0'); add('java', 'JV', '#d08b3a'); add('kt kts', 'KT', '#a97bff');
+    add('c', 'C', '#8ea9cc'); add('h hpp hh', 'H', '#8ea9cc'); add('cpp cc cxx', 'C++', '#f36b8f');
+    add('sh bash zsh fish', '$_', '#89e051'); add('ps1 psm1', 'PS', '#5b9bd5'); add('sql', 'SQL', '#e8a33d');
+    add('rb', 'RB', '#e0554b'); add('php', 'PHP', '#9aa3d8'); add('lua', 'LUA', '#5b9bd5'); add('swift', 'SW', '#f5734f');
+    add('dart', 'DT', '#26c6b9'); add('vue', 'VUE', '#41b883'); add('svelte', 'SV', '#ff5a2a'); add('proto', 'PB', '#8ea9cc');
+    add('graphql gql', 'GQL', '#e535ab'); add('png jpg jpeg gif webp ico bmp avif', 'IMG', '#b48ee0');
+    add('mp4 webm mov mkv', 'VID', '#b48ee0'); add('mp3 wav ogg flac', 'AUD', '#b48ee0'); add('pdf', 'PDF', '#e86a5f');
+    add('zip tar gz tgz xz 7z', 'ZIP', '#c9a65a'); add('txt log', 'TXT', '#9aa0ad'); add('lock', 'LCK', '#9aa0ad');
+    add('ini conf cfg desktop service timer editorconfig', 'CFG', '#9aa0ad'); add('env', 'ENV', '#e5c07b');
+    add('wgsl glsl vert frag comp hlsl', 'GL', '#8ea9cc'); add('ipynb', 'NB', '#f0883e'); add('csv tsv', 'CSV', '#5fb87a');
+    return m;
+  })();
+  const NAMES = {
+    '.gitignore': ['GIT', '#f2674a'], '.gitattributes': ['GIT', '#f2674a'], '.gitmodules': ['GIT', '#f2674a'],
+    'dockerfile': ['DK', '#3aa0f0'], 'containerfile': ['DK', '#3aa0f0'], 'makefile': ['MK', '#9aa0ad'],
+    'license': ['LIC', '#d4b44a'], 'cargo.lock': ['LCK', '#9aa0ad'], 'package-lock.json': ['LCK', '#9aa0ad'],
+  };
+  const FOLDER = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" fill="#dcb67a" fill-opacity=".85"/></svg>';
+  const FOLDER_OPEN = '<svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h6v2h-10l-2 6z" fill="#dcb67a" fill-opacity=".6"/><path d="M3.5 7h11.5l-2 6.5h-11.5z" fill="#dcb67a"/></svg>';
+  const PLAIN = '<svg viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.5 1.5v3h3" fill="none" stroke="#8d93a1" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+
+  function fileIcon(name) {
+    const lower = name.toLowerCase();
+    const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
+    const hit = NAMES[lower] || (lower.startsWith('dockerfile') ? NAMES.dockerfile : null) || (lower.startsWith('.env') ? ICONS.env : null) || ICONS[ext];
+    const ic = el('span', 'ic');
+    if (hit) { ic.classList.add('badge'); ic.textContent = hit[0]; ic.style.setProperty('--c', hit[1]); }
+    else ic.innerHTML = PLAIN;
+    return ic;
+  }
+
+  function folderIcon(isOpen) {
+    const ic = el('span', 'ic');
+    ic.innerHTML = isOpen ? FOLDER_OPEN : FOLDER;
+    return ic;
+  }
+
   function fileRow(f, depth, sub, counts) {
     const row = el('div', 'row' + (f.path === current && f.root === root ? ' on' : ''));
     row.style.paddingLeft = `${6 + depth * 14}px`;
-    row.append(el('span', 'tw', ''));
+    row.append(el('span', 'tw', ''), fileIcon(f.name));
     const nm = el('span', 'nm', f.name); nm.title = `${f.root}/${f.path}`;
     row.append(nm);
     row.append(el('span', 'sub', sub || ''));
@@ -229,7 +279,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     const isOpen = open.has(r.root), c = changesOf(r.root), d = diffs.get(r.root);
     const row = el('div', 'row dir top');
     row.style.paddingLeft = '6px';
-    row.append(el('span', 'tw', isOpen ? '▾' : '▸'), el('span', 'nm', r.name));
+    row.append(el('span', 'tw', isOpen ? '▾' : '▸'), folderIcon(isOpen), el('span', 'nm', r.name));
     row.append(el('span', 'sub', branchText(c)));
     row.title = r.root + (d?.error ? `\n${d.error}` : '');
     if (scope === 'changes' && c) row.append(el('span', 'n', String(c.files.length)));
@@ -245,7 +295,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
       const path = prefix + name, d = node.dirs.get(name), key = dirKey(r, path), isOpen = open.has(key);
       const row = el('div', 'row dir');
       row.style.paddingLeft = `${6 + depth * 14}px`;
-      row.append(el('span', 'tw', isOpen ? '▾' : '▸'), el('span', 'nm', name));
+      row.append(el('span', 'tw', isOpen ? '▾' : '▸'), folderIcon(isOpen), el('span', 'nm', name));
       if (d.changed) row.append(el('span', 'st dot', '●'));
       row.addEventListener('click', () => { isOpen ? open.delete(key) : open.add(key); renderTree(); });
       out.append(row);
