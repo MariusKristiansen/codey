@@ -19,6 +19,7 @@ const MAX_TEXT: u64 = 2 << 20;
 /// Read-only access, for the panel's pages, to the files in the folders the
 /// tabs list: rendered Markdown resolves its relative links through it, as
 /// GitHub resolves them against the repository.
+const TREE_WIDTH: &str = "files-tree";
 pub const SCHEME: &str = "codey-file";
 const SKIP_DIRS: [&str; 5] = ["node_modules", "target", "bin", "obj", "__pycache__"];
 
@@ -428,6 +429,9 @@ impl App {
                 if tab.files.changes.get() {
                     files_js(tab, "codey.scope('changes')");
                 }
+                if let Some(px) = tab.record.borrow().panel_widths.get(TREE_WIDTH) {
+                    files_js(tab, &format!("codey.treeWidth({px})"));
+                }
                 self.files_refresh(tab);
                 self.diff_reset(tab, false);
             }
@@ -441,6 +445,18 @@ impl App {
                 self.diff_reset(tab, true);
             }
             "scope" => tab.files.changes.set(msg["changes"].as_bool().unwrap_or_default()),
+            "tree-width" => {
+                let px = msg["px"].as_i64().unwrap_or_default() as i32;
+                {
+                    let mut r = tab.record.borrow_mut();
+                    if px > 0 {
+                        r.panel_widths.insert(TREE_WIDTH.into(), px);
+                    } else {
+                        r.panel_widths.remove(TREE_WIDTH);
+                    }
+                }
+                self.save_if_changed();
+            }
             "open" => {
                 let (Some(root), Some(rel)) = (msg["root"].as_str(), msg["path"].as_str()) else { return };
                 let (root, rel) = (root.to_string(), rel.to_string());
