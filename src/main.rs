@@ -1,5 +1,6 @@
 mod claude;
 mod codelink;
+mod demo;
 mod doctor;
 mod fitbox;
 mod diff;
@@ -277,7 +278,8 @@ impl App {
         let argv = [sh.as_str(), "-ic", script.as_str()];
         let env_tab = format!("CODEY_TAB={}", tab.uid);
         let env_socket = format!("CODEY_SOCKET={socket}");
-        let envv = [env_tab.as_str(), env_socket.as_str()];
+        let mut envv = vec![env_tab.as_str(), env_socket.as_str()];
+        envv.extend(record.env.iter().map(String::as_str));
         let cwd = if std::path::Path::new(&record.cwd).is_dir() {
             record.cwd.clone()
         } else {
@@ -584,12 +586,13 @@ impl App {
             let current = w.view.selected_page();
             for i in 0..w.view.n_pages() {
                 let page = w.view.nth_page(i);
+                let Some(t) = self.tab_for_page(&page).filter(|t| !t.record.borrow().demo) else {
+                    continue;
+                };
                 if Some(&page) == current.as_ref() {
                     sel = tabs.len() - start;
                 }
-                if let Some(t) = self.tab_for_page(&page) {
-                    tabs.push(t.record.borrow().clone());
-                }
+                tabs.push(t.record.borrow().clone());
             }
             if active.as_ref().is_some_and(|a| Rc::ptr_eq(a, &w)) {
                 selected = start + sel;
@@ -1653,6 +1656,18 @@ fn main() -> glib::ExitCode {
                 }
                 Err(e) => {
                     eprintln!("codey: {e}");
+                    glib::ExitCode::FAILURE
+                }
+            };
+        }
+        Some("demo") => {
+            return match demo::cli(&argv[1..]) {
+                Ok(out) => {
+                    println!("{out}");
+                    glib::ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("codey demo: {e}");
                     glib::ExitCode::FAILURE
                 }
             };

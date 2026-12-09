@@ -123,6 +123,7 @@ impl App {
                     .map(|t| {
                         let r = t.record.borrow();
                         json!({
+                            "uid": t.uid,
                             "session_id": r.session_id,
                             "title": r.name.clone().unwrap_or_else(|| "claude".into()),
                             "cwd": r.cwd,
@@ -142,6 +143,17 @@ impl App {
                     .map(|f| format!("{}: {}", f.area, f.detail))
                     .collect();
                 return Some(json!({ "ok": true, "tabs": tabs, "problems": problems }));
+            }
+            "demo-open" => {
+                let strings = |k: &str| -> Vec<String> {
+                    req[k].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
+                };
+                let mut record = crate::state::TabRecord::new(req["cwd"].as_str().unwrap_or_default().to_string(), strings("args"));
+                record.env = strings("env");
+                record.name = req["name"].as_str().map(str::to_string);
+                record.demo = true;
+                let tab = self.open_tab(record, true);
+                return Some(json!({ "ok": true, "uid": tab.uid }));
             }
             _ => {}
         }

@@ -109,6 +109,32 @@ Claude can point you at code: the `open_file` MCP tool (or `codey open <file>[:l
 
 A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder the first time the panel opens. It keeps running while the panel is hidden, so Ctrl+` flips between Claude and the shell without losing what is in it; pin it to keep both side by side. It uses the same font, colours, scrollback and zoom as the Claude terminal, and has `CODEY_TAB` and `CODEY_SOCKET` set, so `codey show` and `codey open` from it act on this tab. Exiting the shell closes the panel; the next open starts a fresh one. Closing the tab ends the shell.
 
+## Demo scenes
+
+`codey demo <scene.json> [--verbose]` plays a scripted session in a new tab, for recording demos. The tab runs the real Claude Code, so its screen, spinner, tool calls and timing are genuine, but the model behind it is a fake one inside the `codey demo` process: Claude Code is started with `ANTHROPIC_BASE_URL` pointing at it, and every reply comes from the scene. Tool calls in the scene really run (a `Read` reads the file, `mcp__codey__show` puts it on the stage), and nothing is sent to Anthropic. Demo tabs use their own Claude config folder (`~/.local/state/codey/demo/claude`, first-run dialogs answered, the scene's folder trusted), so demo sessions never appear in `~/.claude`, and they are never saved with the other tabs.
+
+```json
+{
+  "cwd": "~/repos-private/codey",
+  "name": "codey",
+  "title": "Code-link marker parsing",
+  "steps": [
+    { "prompt": "where does codey parse a code-link marker?",
+      "turns": [
+        { "think": 2, "blocks": [{ "text": "Let me look." }, { "tool": "Read", "input": { "file_path": "/abs/src/codelink.rs" } }] },
+        { "blocks": [{ "text": "In `CodeRef::parse`:\n\n⟦codey:src/codelink.rs:22-35 \"here\"⟧" }] }
+      ],
+      "suggest": "show me where the card is drawn" },
+    { "wait": 2 },
+    { "run": "codey open src/codelink.rs:22-35 --note here" }
+  ]
+}
+```
+
+- **Scene:** `cwd` (relative to the scene file, `~` allowed), `name` (tab title), `title` (the session title the fake model returns), `mode` (a `--permission-mode`; default auto mode as in normal tabs), `allow` (tools allowed without asking, on top of `mcp__codey`, Read, Grep, Glob, Bash, Edit and Write), `args` (more `claude` arguments), `settle` (seconds to wait after Claude Code starts, default 1).
+- **`prompt`** types the text at a typist's pace (`typing`: ms per character, default 45), presses Enter and waits for the turn to end. Its `turns` are the model's replies in order: each request of the agent loop takes the next one (a tool call's result comes back as the next request). A turn has `blocks` (`{"text": …}` or `{"tool": name, "input": {…}}`), `think` (seconds of spinner before it starts, default 1) and `speed` (characters per second while streaming, default 250). `suggest` is the prompt suggestion Claude Code shows afterwards (none by default).
+- **Other steps:** `{"wait": s}`, `{"type": text}` (type without Enter), `{"keys": raw}` (raw input, e.g. `"\r"` or `"\u001b"`), `{"action": name}` (a window action such as `toggle-files`), `{"js": expr, "panel": "files"}` (evaluate in the stage or a panel page), `{"run": shell, "background": bool}` (in the scene's folder, with `CODEY_TAB` set to the demo tab, so `codey show`/`codey open`/`codey ask` act on it).
+
 ## Keys
 
 | Key | Action |

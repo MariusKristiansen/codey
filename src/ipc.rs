@@ -12,7 +12,7 @@ pub fn socket_path() -> PathBuf {
     PathBuf::from(dir).join(name)
 }
 
-fn client_socket() -> PathBuf {
+pub fn client_socket() -> PathBuf {
     std::env::var("CODEY_SOCKET")
         .ok()
         .filter(|s| !s.is_empty())
@@ -31,6 +31,11 @@ pub fn connect() -> Result<UnixStream, String> {
 
 pub fn request(req: Value) -> Result<Value, String> {
     request_on(connect()?, req)
+}
+
+pub fn request_tab(uid: &str, mut req: Value) -> Result<Value, String> {
+    req["tab"] = Value::String(uid.to_string());
+    request_tabless(req)
 }
 
 pub fn request_on(mut stream: UnixStream, mut req: Value) -> Result<Value, String> {
@@ -83,7 +88,7 @@ pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Optio
 }
 
 fn usage() -> String {
-    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)".into()
+    "usage:\n  codey restart [note]   (waits until other tabs are idle; `codey restart cancel` drops it)\n  codey show <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey watch <file> [--title T] [--present toast|popup|quiet] [--caption C]\n  codey open <file>[:line[-end]] [--note N]   (shows the file in the files panel)\n  codey ask <question> <option> <option> ...   (option: \"label\" or \"label::/path/to/image.png\")\n  codey debug …   (`codey debug --help`)\n  codey demo <scene.json>   (plays a scripted session in a new tab; see the README)".into()
 }
 
 fn nearest_claude() -> Option<i32> {

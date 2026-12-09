@@ -32,6 +32,12 @@ pub struct TabRecord {
     pub pending_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<String>,
+    /// Extra environment for claude ("KEY=value"); set on demo tabs.
+    #[serde(skip)]
+    pub env: Vec<String>,
+    /// A demo tab (`codey demo`): never saved.
+    #[serde(skip)]
+    pub demo: bool,
 }
 
 impl TabRecord {
@@ -61,6 +67,8 @@ impl TabRecord {
             repos: Vec::new(),
             pending_note: None,
             transcript: None,
+            env: Vec::new(),
+            demo: false,
         }
     }
 }
