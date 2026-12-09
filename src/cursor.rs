@@ -319,13 +319,16 @@ impl App {
         let text = target["text"].as_str().map(js_string).unwrap_or_else(|| "null".into());
         let script = format!(
             "JSON.stringify((() => {{ const t = {text}; const e = [...document.querySelectorAll({})].find(e => t === null || e.textContent.includes(t)); \
-             if (!e) return null; e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})())",
-            js_string(selector)
+             if (!e) return null; e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(); return [r.left + r.width * {}, r.top + r.height * {}]; }})())",
+            js_string(selector),
+            target["at"][0].as_f64().unwrap_or(0.5),
+            target["at"][1].as_f64().unwrap_or(0.5)
         );
         let win = win.clone();
         web.clone().evaluate_javascript(&script, None, None, None::<&gtk::gio::Cancellable>, move |res| {
             let point = res.ok().and_then(|v| serde_json::from_str::<Value>(&v.to_str()).ok()).and_then(|v| {
-                let p = web.compute_point(&win.window, &graphene::Point::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32))?;
+                let z = web.zoom_level() as f32;
+                let p = web.compute_point(&win.window, &graphene::Point::new(v[0].as_f64()? as f32 * z, v[1].as_f64()? as f32 * z))?;
                 Some((p.x() as f64, p.y() as f64))
             });
             then(point);
@@ -345,8 +348,8 @@ impl App {
                      if (e.focus) e.focus(); \
                      e.dispatchEvent(new PointerEvent('pointerup', o)); e.dispatchEvent(new MouseEvent('mouseup', o)); \
                      e.dispatchEvent(new MouseEvent('click', o)); }})()",
-                    p.x(),
-                    p.y()
+                    p.x() as f64 / web.zoom_level(),
+                    p.y() as f64 / web.zoom_level()
                 );
                 web.evaluate_javascript(&script, None, None, None::<&gtk::gio::Cancellable>, |_| {});
                 return "page";
@@ -392,8 +395,8 @@ impl App {
                          const e = window.__codeyDrag; if (!e) return; \
                          e.dispatchEvent(new PointerEvent(kind, {{ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, \
                            pointerId: 1, pointerType: 'mouse', isPrimary: true, button: kind === 'pointermove' ? -1 : 0, buttons: kind === 'pointerup' ? 0 : 1 }})); }})()",
-                        p.x(),
-                        p.y()
+                        p.x() as f64 / web.zoom_level(),
+                        p.y() as f64 / web.zoom_level()
                     );
                     web.evaluate_javascript(&script, None, None, None::<&gtk::gio::Cancellable>, |_| {});
                 };

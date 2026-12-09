@@ -1,0 +1,4 @@
+body { margin: 0; padding: 16px; background: #10151c; color: #7d8794; font: 12px system-ui, sans-serif; }
+.card { max-width: 296px; padding: 6px 8px; border-radius: 6px; background: #1a212b; }
+.line { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
+.city, .temp { color: #b8c1cc; }

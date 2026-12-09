@@ -1,0 +1,13 @@
+body { margin: 0; padding: 16px; background: #10151c; color: #7d8794; font: 15px system-ui, sans-serif; }
+.card { max-width: 296px; padding: 18px 20px; border-radius: 16px; background: #1a212b; }
+header { display: flex; justify-content: space-between; align-items: baseline; }
+.city { color: #e6ebf1; font-size: 20px; font-weight: 600; }
+.now { display: flex; align-items: center; gap: 10px; margin: 6px 0 14px; }
+.now .icon { width: 52px; height: 52px; }
+.temp { color: #f2f5f8; font-size: 56px; font-weight: 300; line-height: 1; }
+.range { margin-left: auto; text-align: right; line-height: 1.5; }
+.hours { display: flex; justify-content: space-between; margin: 0; padding: 12px 0; list-style: none; border-top: 1px solid #2a3340; border-bottom: 1px solid #2a3340; }
+.hours li { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; }
+.hours .icon { width: 24px; height: 24px; }
+.hours b { color: #e6ebf1; font-weight: 500; }
+footer { margin-top: 12px; font-size: 13px; }

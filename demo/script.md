@@ -1,69 +1,80 @@
-# codey: the demo video (script draft 2)
+# codey: the demo video (script draft 3)
 
-One continuous conversation with Claude Code inside codey: about 2½ minutes, narrated.
-The task is a real one from codey's own history: *the files panel shows the codey and
-vitrail repositories as if they were two folders in one parent; make top nodes stand out.*
+One continuous conversation with Claude Code inside codey: about 2 minutes, narrated.
+The task is deliberately not codey's own: *breeze*, a small made-up weather app
+(`demo/breeze`), has a forecast card that crams everything into one line and gets cut off
+on a phone. Using codey's own code as the example confused viewers about whether we were
+showing codey or just talking about code.
 
-Recorded as five acts that continue the same session and are joined into one take.
-Claude's side is real Claude Code driven by a scripted model; its tools run for real
-against a throwaway clone of codey, reset before every take. The pointer is codey's
+Recorded as one take. Claude's side is real Claude Code driven by a scripted model; its
+tools run for real against `~/demo/breeze`, reset by `prep.sh` before every take
+(`breeze/render.sh` makes the screenshots and mockup pictures). The pointer is codey's
 demo pointer; its clicks go through codey's own handlers.
 
 **Narrator** lines are what the voice says. **On screen** is what happens meanwhile.
-Times are rough (the narrator speaks about 2.4 words a second).
+Times are rough (the narrator speaks about 2.4 words a second). A line said while another
+is still playing waits for it, so `--verbose` reports where the scene needs more time.
 
 ---
 
-## Act 1: Ask (0:00–0:30) · code links, files panel
+## Act 1: Ask (0:00–0:35) · the problem, code links, files panel
 
-**On screen:** codey with three tabs (`api`, `docs`, `codey`), the `codey` tab in front with
-Claude Code ready. The prompt types itself:
-> in the files panel, codey and vitrail look like two folders in the same parent. how do we tell top nodes apart?
+**On screen:** codey with three tabs (`api`, `docs`, `breeze`), `breeze` in front with
+Claude Code ready, no panels open.
 
 **Narrator:**
 > This is codey: a terminal made for Claude Code. Every tab is a session, and the tabs come back after a restart.
 
-**On screen:** Claude searches (Grep, Read), then answers. A code card opens under its
-reply, showing `assets/files.html` around the row rendering, with the bubble
-*"every node is drawn the same way here"*; the sentence after it has an inline link
-`files.rs:120-138`.
+**On screen:** the pointer opens the stage, on *"Forecast card today"*: the cramped one-line card.
+
+**Narrator:**
+> Beside the terminal is the stage. It holds what you and Claude look at together: screenshots, mockups, pages and video.
+> Here we're working on breeze, a small weather app. Its forecast card squeezes everything into one line of small text, and on a phone it gets cut off.
+> So let's ask Claude.
+
+**On screen:** the pointer rests on the cut-off end of the card. The prompt types itself:
+> the forecast card is cramped and gets cut off on a phone. how could we make it easier to read?
+
+Claude reads `src/card.js` and `src/card.css`, then answers. A code card shows
+`card.js` lines 4–11 with the bubble *"all six values in one line"*, and the next sentence
+links `card.css:3` (the row never wraps and hides what doesn't fit).
 
 **Narrator:**
 > When Claude talks about code, it links to it. The lines show right in the conversation, with its note beside them.
 
-**On screen:** the pointer glides to the card and clicks. The files panel slides in on
-`files.html`, scrolled to the lines, with the same bubble.
+**On screen:** the pointer clicks the card. The files panel opens on `card.js`, on the
+lines, with the same bubble.
 
 **Narrator:**
 > One click opens the file, on the very lines.
 
-## Act 2: Choose (0:30–1:05) · stage, toasts, ask
+## Act 2: Choose (0:35–1:10) · stage, toasts, ask
 
 **On screen:** the prompt types:
 > sketch a few options
 
-Claude makes three mockups (HTML). Each appears as a toast in the top-right while Claude
-works: *A: badge*, *B: bold name*, *C: branch icon + band*.
+Claude makes three mockups (HTML), each shown as it's made: *A: two lines*,
+*B: big temperature*, *C: big temperature + hours*.
 
 **Narrator:**
-> Whatever Claude makes, codey puts on the stage beside the terminal: images, pages, video. You can follow along while it works.
+> Whatever Claude makes lands on the stage too, so you can follow along while it works.
 
-**On screen:** Claude asks *"Which look for top nodes?"*. The stage slides in with the
-question panel at the bottom and one thumbnail per option. The pointer hovers A, then
-B, and clicks C. The entries get a red DECIDED stamp; Claude's turn continues.
+**On screen:** Claude asks *"Which layout for the forecast card?"* with a picture per
+option. The pointer hovers A, then B, and clicks C. The mockups get a DECIDED stamp;
+Claude edits `card.js` and `card.css` (the real diff from `breeze/before` to
+`breeze/after`) and shows a screenshot of the new card.
 
 **Narrator:**
 > And when it's your call, Claude asks, with a picture for every option. You answer with a click.
 
-## Act 3: Point (1:05–1:30) · Mark, notes into the prompt
+## Act 3: Point (1:10–1:30) · Mark, notes into the prompt
 
-**On screen:** Claude builds option C and shows a screenshot of the real panel on the
-stage. The pointer presses **Mark**, drags a box around the band of the first top node,
-and types into the note:
-> band needs a bit more contrast in dark mode
+**On screen:** the pointer presses **Mark**, drags a box around the temperature on the
+new card's screenshot, and types:
+> the temperature could be even bigger
 
-The note lands in Claude's prompt as `[codey] … on #N (region …): band needs…` and is
-sent. Claude replies *"Raising the band's tint"*, edits, and shows a new screenshot.
+The note lands in Claude's prompt as `[codey] … on #5 (region …): the temperature…`.
+Claude replies *"Making the temperature larger"*, edits, and shows a new screenshot.
 
 **Narrator:**
 > Feedback goes straight onto the picture. Mark a spot, write a note, and Claude gets exactly what you pointed at.
@@ -76,14 +87,14 @@ before/after image, drawn right in the terminal, and a code link to the new CSS.
 **Narrator:**
 > Results can sit inline too, right where Claude talks about them.
 
-**On screen:** the pointer opens the stage, presses **Compare**, clicks the "before"
-thumbnail, and drags the split slider across.
+**On screen:** the pointer opens the stage on the final card, presses **Compare**,
+clicks *"Forecast card today"*, and drags the split slider across: cramped line versus new card.
 
 **Narrator:**
 > Compare two versions side by side.
 
-**On screen:** the pointer opens the files panel, switches to **Changes**: `files.html`
-and `files.rs` with their +/− counts. A click opens the diff.
+**On screen:** the pointer opens the files panel, switches to **Changes**: `card.js`
+and `card.css` with their +/− counts. A click opens the diff.
 
 **Narrator:**
 > And the files panel shows everything the branch has changed, as a diff, without leaving the session.
@@ -126,4 +137,6 @@ three tabs, each resuming its session.
 
 - **Voice:** Gemini TTS "Puck" (calm, warm demo narrator).
 - **Captions on**, for people watching muted.
-- **Music** goes in after recording: mixed in the same pass as the voice, ducked under the narrator's lines.
+- **Title card** (`title/title.html`, rendered to `title/title.png`): the codey logo, "codey" and "A terminal made for Claude Code" on the terminal's dark grey; it holds 4 s and fades into the recording.
+- **Music:** *Deep Space Drift* (Rolf's track), under the whole video at 15% volume, fading in and out.
+- **Finishing:** `demo/finish.sh [music] [output]` joins the title card, the approved take (`final-take.mp4`, a copy of a good `video.mp4`; faded out over its last 1.5 s) and the music into `demo/codey.mp4`.

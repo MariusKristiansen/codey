@@ -264,11 +264,12 @@ mod imp {
                     Some(p) => {
                         m.widget.set_child_visible(true);
                         let r = &p.rect;
+                        let z = if matches!(key, Key::Code(_)) { obj.zoom() } else { 1.0 };
                         let (min_w, ..) = m.widget.measure(gtk::Orientation::Horizontal, -1);
-                        let w = (r.width() as i32).max(min_w);
+                        let w = ((r.width() / z) as i32).max(min_w);
                         let (min_h, ..) = m.widget.measure(gtk::Orientation::Vertical, w);
-                        let t = gtk::gsk::Transform::new().translate(&graphene::Point::new(r.x(), r.y()));
-                        m.widget.allocate(w, (r.height() as i32).max(min_h), -1, Some(t));
+                        let t = gtk::gsk::Transform::new().translate(&graphene::Point::new(r.x(), r.y())).scale(z, z);
+                        m.widget.allocate(w, ((r.height() / z) as i32).max(min_h), -1, Some(t));
                     }
                     None => m.widget.set_child_visible(false),
                 }
@@ -712,6 +713,11 @@ impl GapView {
             .collect()
     }
 
+    /// The terminal's zoom, which cards and inline items follow.
+    fn zoom(&self) -> f32 {
+        self.imp().term.borrow().as_ref().map_or(1.0, |t| t.font_scale() as f32).max(0.25)
+    }
+
     fn background(&self) -> gdk::RGBA {
         self.imp()
             .term
@@ -839,11 +845,15 @@ impl GapView {
             .enumerate()
             .filter(|(i, (_, item))| !items[i + 1..].iter().any(|(_, later)| later.key() == item.key()))
             .filter_map(|(_, (m, item))| {
+                let z = self.zoom();
                 let (w, h) = match item {
-                    Shown::Code(..) => self.natural_size(item, (self.width() as f32 - x - 16.0).max(64.0))?,
+                    Shown::Code(..) => {
+                        let (w, h) = self.natural_size(item, ((self.width() as f32 - x - 16.0) / z).max(64.0))?;
+                        (w * z, h * z)
+                    }
                     Shown::Entry(_) => {
                         let (w, h) = self.natural_size(item, max_w)?;
-                        let scale = (max_w / w).min(MAX_HEIGHT / h).min(1.0);
+                        let scale = (max_w / w).min(MAX_HEIGHT * z / h).min(z);
                         (w * scale, h * scale)
                     }
                 };

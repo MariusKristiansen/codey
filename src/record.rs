@@ -23,6 +23,7 @@ const CURSOR_HIDDEN: u32 = 1;
 const PERSIST_UNTIL_REVOKED: u32 = 2;
 
 pub struct Recorder {
+    window: Option<gtk::Window>,
     bus: gio::DBusConnection,
     session: String,
     encoder: gio::Subprocess,
@@ -125,12 +126,14 @@ async fn start(path: String, fps: u32) -> Result<Recorder, String> {
     argv.extend(pipeline.split_whitespace());
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
     let encoder = launcher.spawn(&argv).map_err(|e| format!("gst-launch-1.0: {e}"))?;
-    Ok(Recorder { bus, session, encoder, path })
+    Ok(Recorder { window: None, bus, session, encoder, path })
 }
 
-/// GNOME streams a window inside a buffer the size of the monitor, with the
-/// rest black; cut the video down to the window.
-async fn crop(path: &str) -> Result<(), String> {
+/// GNOME streams a window inside a buffer the size of the monitor, with its
+/// shadow and the rest black; cut the video down to the window. The window's
+/// dark edges are too close to its shadow to find them by brightness, so the
+/// detected area only gives the centre, and the size is the window's own.
+async fn crop(path: &str, size: Option<(i32, i32)>) -> Result<(), String> {
     let raw = format!("{path}.raw.mp4");
     let detect = gio::Subprocess::newv(
         &["ffmpeg", "-hide_banner", "-i", &raw, "-vf", "cropdetect=limit=24:round=2:reset=1", "-f", "null", "-"].map(std::ffi::OsStr::new),
@@ -139,7 +142,15 @@ async fn crop(path: &str) -> Result<(), String> {
     .map_err(|e| format!("ffmpeg: {e}"))?;
     let (_, err) = detect.communicate_utf8_future(None).await.map_err(|e| e.to_string())?;
     let log = err.map(|e| e.to_string()).unwrap_or_default();
-    let area = log.rsplit("crop=").next().and_then(|s| s.split_whitespace().next()).filter(|_| log.contains("crop=")).ok_or("can't find the window in the video")?;
+    let found = log.rsplit("crop=").next().and_then(|s| s.split_whitespace().next()).filter(|_| log.contains("crop=")).ok_or("can't find the window in the video")?;
+    let area = match (size, found.split(':').map(|n| n.parse::<i32>()).collect::<Result<Vec<_>, _>>()) {
+        (Some((w, h)), Ok(v)) if v.len() == 4 => {
+            let (w, h) = (w & !1, h & !1);
+            let (cx, cy) = (v[2] + v[0] / 2, v[3] + v[1] / 2);
+            format!("{w}:{h}:{}:{}", (cx - w / 2).max(0), (cy - h / 2).max(0))
+        }
+        _ => found.to_string(),
+    };
     let encode = gio::Subprocess::newv(
         &["ffmpeg", "-y", "-loglevel", "error", "-i", &raw, "-vf", &format!("crop={area}"), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]
             .map(std::ffi::OsStr::new),
@@ -152,7 +163,7 @@ async fn crop(path: &str) -> Result<(), String> {
 }
 
 impl App {
-    pub(crate) fn record_start(self: &Rc<Self>, path: &str, fps: u32, done: impl FnOnce(Result<String, String>) + 'static) {
+    pub(crate) fn record_start(self: &Rc<Self>, window: Option<gtk::Window>, path: &str, fps: u32, done: impl FnOnce(Result<String, String>) + 'static) {
         if self.recorder.borrow().is_some() {
             return done(Err("already recording".into()));
         }
@@ -163,7 +174,8 @@ impl App {
         let path = path.to_string();
         glib::spawn_future_local(async move {
             match start(path.clone(), fps).await {
-                Ok(rec) => {
+                Ok(mut rec) => {
+                    rec.window = window;
                     *app.recorder.borrow_mut() = Some(rec);
                     done(Ok(format!("recording at {fps} fps to {path}")))
                 }
@@ -184,7 +196,8 @@ impl App {
             if let Err(e) = res {
                 return done(Err(format!("the encoder failed: {e}")));
             }
-            done(crop(&rec.path).await.map(|()| format!("saved {}", rec.path)))
+            let size = rec.window.as_ref().map(|w| (w.width() * w.scale_factor(), w.height() * w.scale_factor()));
+            done(crop(&rec.path, size).await.map(|()| format!("saved {}", rec.path)))
         });
     }
 }

@@ -83,25 +83,24 @@ pub fn cached(text: &str, voice: &Voice) -> bool {
 
 /// The line as audio and word timings, voicing it first unless cached.
 pub fn line(text: &str, voice: &Voice) -> Result<Line, String> {
-    let dir = cache_dir();
     let (mp3, words) = files(text, voice);
-    if !mp3.exists() || !words.exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut body = json!({ "prompt": text, "text": text, "voice": voice.name });
-        if !voice.style.is_empty() {
-            body["style_instructions"] = voice.style.clone().into();
+    let expected = text.split_whitespace().count();
+    let mut chunks = Value::Null;
+    for _ in 0..4 {
+        if !mp3.exists() || !words.exists() {
+            voice_line(text, voice, &mp3, &words)?;
         }
-        let out = fal(TTS, &body)?;
-        let url = out["audio"]["url"].as_str().ok_or("the voice came back without audio")?;
-        let got = Command::new("curl").args(["-sS", "--fail", "-o"]).arg(&mp3).arg(url).status().map_err(|e| e.to_string())?;
-        if !got.success() {
-            return Err("downloading the voice failed".into());
+        chunks = serde_json::from_str(&std::fs::read_to_string(&words).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if !reads_extra(chunks.as_array().map_or(0, Vec::len), expected) {
+            break;
         }
-        let audio = std::fs::read(&mp3).map_err(|e| e.to_string())?;
-        let timed = fal(WHISPER, &json!({ "audio_url": format!("data:audio/mpeg;base64,{}", base64(&audio)), "task": "transcribe", "chunk_level": "word", "language": "en" }))?;
-        std::fs::write(&words, timed["chunks"].to_string()).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&mp3);
+        let _ = std::fs::remove_file(&words);
+        chunks = Value::Null;
     }
-    let chunks: Value = serde_json::from_str(&std::fs::read_to_string(&words).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    if chunks.is_null() {
+        return Err(format!("the voice keeps saying more than the line (its style, probably): \"{text}\""));
+    }
     let times: Vec<(f64, f64)> = chunks
         .as_array()
         .into_iter()
@@ -110,6 +109,29 @@ pub fn line(text: &str, voice: &Voice) -> Result<Line, String> {
         .collect();
     let length = length(&mp3)?;
     Ok(Line { phrases: phrases(text, &times, length), mp3, length })
+}
+
+/// Gemini's TTS now and then reads its style instructions aloud before the
+/// line; the transcript then has clearly more words than the text.
+fn reads_extra(heard: usize, expected: usize) -> bool {
+    heard > expected + 3 + expected / 5
+}
+
+fn voice_line(text: &str, voice: &Voice, mp3: &std::path::Path, words: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(cache_dir()).map_err(|e| e.to_string())?;
+    let mut body = json!({ "prompt": text, "text": text, "voice": voice.name });
+    if !voice.style.is_empty() {
+        body["style_instructions"] = voice.style.clone().into();
+    }
+    let out = fal(TTS, &body)?;
+    let url = out["audio"]["url"].as_str().ok_or("the voice came back without audio")?;
+    let got = Command::new("curl").args(["-sS", "--fail", "-o"]).arg(mp3).arg(url).status().map_err(|e| e.to_string())?;
+    if !got.success() {
+        return Err("downloading the voice failed".into());
+    }
+    let audio = std::fs::read(mp3).map_err(|e| e.to_string())?;
+    let timed = fal(WHISPER, &json!({ "audio_url": format!("data:audio/mpeg;base64,{}", base64(&audio)), "task": "transcribe", "chunk_level": "word", "language": "en" }))?;
+    std::fs::write(words, timed["chunks"].to_string()).map_err(|e| e.to_string())
 }
 
 /// Split the line into captions at punctuation (or every few words), timed by
@@ -211,6 +233,13 @@ mod tests {
         assert_eq!(p, vec![(0.5, 1.0, "One two.".to_string()), (1.4, 2.0, "Three four.".to_string())]);
         let p = phrases("Alpha beta gamma. Delta epsilon zeta.", &[(0.0, 0.2), (0.3, 0.5), (0.6, 0.9), (1.2, 1.4), (1.5, 1.7), (1.8, 2.1)], 2.5);
         assert_eq!(p[1].0, 1.2);
+    }
+
+    #[test]
+    fn extra_words_mean_the_style_was_read() {
+        assert!(!reads_extra(7, 7));
+        assert!(!reads_extra(9, 7));
+        assert!(reads_extra(22, 7));
     }
 
     #[test]

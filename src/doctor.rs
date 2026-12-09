@@ -28,7 +28,7 @@ impl Finding {
     }
 }
 
-const KNOWN_STATUSES: [&str; 3] = ["busy", "idle", "shell"];
+const KNOWN_STATUSES: [&str; 4] = ["busy", "idle", "shell", "waiting"];
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())

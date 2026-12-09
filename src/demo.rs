@@ -327,20 +327,28 @@ struct Narration {
     recording: Option<Instant>,
     said: Vec<(f64, PathBuf)>,
     current: Arc<AtomicU64>,
+    free: Instant,
 }
 
 impl Narration {
-    /// Show the line's captions in time with it, from a thread; a newer line
-    /// takes over the captions.
+    /// Show the line's captions in time with it, from a thread. A line said
+    /// while another still plays starts when that one ends; the returned
+    /// length counts the wait.
     fn say(&mut self, uid: &str, text: &str) -> Result<f64, String> {
         let line = self.lines.get(text).ok_or("a line that wasn't voiced")?;
-        if let Some(start) = self.recording {
-            self.said.push((start.elapsed().as_secs_f64(), line.mp3.clone()));
+        let delay = self.free.saturating_duration_since(Instant::now());
+        if !delay.is_zero() {
+            eprintln!("codey demo: \"{}…\" waits {:.1}s for the line before it", text.chars().take(40).collect::<String>(), delay.as_secs_f64());
         }
-        let me = self.current.fetch_add(1, Ordering::SeqCst) + 1;
-        let (current, phrases, uid, begin) = (self.current.clone(), line.phrases.clone(), uid.to_string(), Instant::now());
+        if let Some(start) = self.recording {
+            self.said.push(((start.elapsed() + delay).as_secs_f64(), line.mp3.clone()));
+        }
         let length = line.length;
+        self.free = Instant::now() + delay + Duration::from_secs_f64(length + 0.25);
+        let (current, phrases, uid) = (self.current.clone(), line.phrases.clone(), uid.to_string());
         std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            let (me, begin) = (current.fetch_add(1, Ordering::SeqCst) + 1, Instant::now());
             let caption = |text: &str| current.load(Ordering::SeqCst) == me && crate::ipc::request_tab(&uid, json!({ "cmd": "caption", "text": text })).is_ok();
             let until = |t: f64| std::thread::sleep(Duration::from_secs_f64((t - begin.elapsed().as_secs_f64()).max(0.0)));
             for (i, (start, end, text)) in phrases.iter().enumerate() {
@@ -357,7 +365,7 @@ impl Narration {
             until(length);
             caption("");
         });
-        Ok(length)
+        Ok(length + delay.as_secs_f64())
     }
 }
 
@@ -373,6 +381,23 @@ fn run_step(step: &Value, tabs: &[DemoTab], models: &Models, narration: &mut Nar
         None => tabs.last().ok_or("no demo tab")?,
     };
     let (uid, cwd) = (tab.uid.as_str(), tab.cwd.as_str());
+    if let Some(panel) = step["unless_open"].as_str()
+        && crate::ipc::request_tab(uid, json!({ "cmd": "panel-visible", "panel": panel }))?["visible"] == true
+    {
+        return Ok(());
+    }
+    if let Some(panel) = step["if_open"].as_str()
+        && crate::ipc::request_tab(uid, json!({ "cmd": "panel-visible", "panel": panel }))?["visible"] != true
+    {
+        return Ok(());
+    }
+    if let (Some(panel), Some(selector)) = (step["unless"]["panel"].as_str(), step["unless"]["selector"].as_str()) {
+        let expr = format!("String(!!document.querySelector({}))", serde_json::to_string(selector).unwrap_or_default());
+        let reply = crate::ipc::request_tab(uid, json!({ "cmd": "debug-js", "expr": expr, "panel": panel }))?;
+        if reply["result"].as_str().is_some_and(|r| r.contains("true")) {
+            return Ok(());
+        }
+    }
     let ipc = |req: Value| -> Result<Value, String> {
         let reply = crate::ipc::request_tab(uid, req)?;
         if reply["ok"] == false {
@@ -399,6 +424,17 @@ fn run_step(step: &Value, tabs: &[DemoTab], models: &Models, narration: &mut Nar
         if step["wait"].as_bool() == Some(false) {
             return Ok(());
         }
+        return wait_for(uid, "the turn to end", Duration::from_secs(600), |t| t["status"] != "busy");
+    }
+    if let Some(turns) = step["queue"].as_array() {
+        let turns = turns.iter().map(parse_turn).collect::<Result<Vec<_>, _>>()?;
+        models.lock().unwrap().entry(tab.name.clone()).or_default().turns.extend(turns);
+        return Ok(());
+    }
+    if step["until"] == "busy" {
+        return wait_for(uid, "Claude to start", Duration::from_secs(60), |t| t["status"] == "busy");
+    }
+    if step["until"] == "idle" {
         return wait_for(uid, "the turn to end", Duration::from_secs(600), |t| t["status"] != "busy");
     }
     if let Some(s) = step["wait"].as_f64() {
@@ -540,7 +576,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     let scene: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     let base = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
     let config = state_dir().join("claude");
-    let mut narration = Narration { lines: voice_lines(&scene, verbose)?, recording: None, said: Vec::new(), current: Arc::default() };
+    let mut narration = Narration { lines: voice_lines(&scene, verbose)?, recording: None, said: Vec::new(), current: Arc::default(), free: Instant::now() };
 
     let models: Models = Arc::default();
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -586,8 +622,50 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     for tab in &tabs {
         wait_for(&tab.uid, "Claude Code to start", Duration::from_secs(60), |t| t["hooks"] == true)?;
     }
-    std::thread::sleep(Duration::from_secs_f64(scene["settle"].as_f64().unwrap_or(1.0)));
     let uid = tabs.last().map(|t| t.uid.clone()).unwrap_or_default();
+    let zoomed = match scene["zoom"].as_f64() {
+        Some(scale) => crate::ipc::request_tab(&uid, json!({ "cmd": "zoom", "scale": scale }))?["scale"].as_f64(),
+        None => None,
+    };
+    if let Some(pages) = scene["panel_zoom"].as_f64() {
+        crate::ipc::request_tab(&uid, json!({ "cmd": "zoom", "pages": pages }))?;
+    }
+    if let Some(monitor) = scene["monitor"].as_str() {
+        let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "window-monitor", "monitor": monitor }))?;
+        if reply["ok"] == false {
+            return Err(reply["error"].as_str().unwrap_or("no such monitor").to_string());
+        }
+        let want = (reply["width"].as_i64(), reply["height"].as_i64());
+        let mut got = (None, None);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(150));
+            let size = crate::ipc::request_tab(&uid, json!({ "cmd": "window-size" }))?;
+            got = (size["width"].as_i64(), size["height"].as_i64());
+            if got == want {
+                break;
+            }
+        }
+        if got != want {
+            crate::ipc::request_tab(&uid, json!({ "cmd": "window-monitor", "monitor": "" }))?;
+            return Err(format!("the window is on another monitor; move it to the {monitor} monitor first (Wayland doesn't let codey move it)"));
+        }
+    }
+    if let Some(size) = scene["size"].as_array() {
+        let (w, h) = (size.first().cloned().unwrap_or_default(), size.get(1).cloned().unwrap_or_default());
+        for _ in 0..10 {
+            crate::ipc::request_tab(&uid, json!({ "cmd": "window-size", "width": w, "height": h }))?;
+            std::thread::sleep(Duration::from_millis(400));
+            let now = crate::ipc::request_tab(&uid, json!({ "cmd": "window-size" }))?;
+            if now["width"] == w && now["height"] == h {
+                break;
+            }
+        }
+    }
+    if scene["alone"].as_bool() == Some(true) {
+        let keep: Vec<&str> = tabs.iter().map(|t| t.uid.as_str()).collect();
+        crate::ipc::request_tab(&uid, json!({ "cmd": "close", "fresh": true, "keep": keep }))?;
+    }
+    std::thread::sleep(Duration::from_secs_f64(scene["settle"].as_f64().unwrap_or(1.0)));
 
     if let Some(path) = scene["record"].as_str().map(|r| expand(r, &base)) {
         let reply = crate::ipc::request_tab(&uid, json!({ "cmd": "record", "path": path, "fps": scene["fps"].as_u64().unwrap_or(30) }))?;
@@ -608,6 +686,12 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         if verbose {
             eprintln!("codey demo: {saved}");
         }
+    }
+    if scene["monitor"].is_string() {
+        crate::ipc::request_tab(&uid, json!({ "cmd": "window-monitor", "monitor": "" }))?;
+    }
+    if let Some(scale) = zoomed {
+        crate::ipc::request_tab(&uid, json!({ "cmd": "zoom", "scale": scale }))?;
     }
     played?;
     Ok(format!("scene played in tab {uid}"))

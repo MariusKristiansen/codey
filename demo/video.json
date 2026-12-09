@@ -1,0 +1,756 @@
+{
+ "name": "breeze",
+ "cwd": "/home/rlunder/demo/breeze",
+ "title": "breeze",
+ "monitor": "builtin",
+ "zoom": 2.0,
+ "panel_zoom": 1.5,
+ "alone": true,
+ "settle": 1.5,
+ "voice": "Puck",
+ "style": "A calm, warm, confident narrator for a short product demo. Unhurried and friendly, not salesy.",
+ "tabs": [
+  {
+   "name": "api",
+   "cwd": "/home/rlunder/demo/api",
+   "title": "api"
+  },
+  {
+   "name": "docs",
+   "cwd": "/home/rlunder/demo/docs",
+   "title": "docs"
+  }
+ ],
+ "steps": [
+  {
+   "run": "codey show ~/demo/breeze/shots/before.png --title 'Forecast card today' --present quiet"
+  },
+  {
+   "wait": 1.0
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 300,
+   "if_open": "stage"
+  },
+  {
+   "cursor": "hide"
+  },
+  {
+   "wait": 1.0
+  },
+  {
+   "record": "/home/rlunder/repos-private/codey/demo/video.mp4"
+  },
+  {
+   "wait": 1.0
+  },
+  {
+   "say": "This is codey: a terminal made for Claude Code. Every tab is a session, and the tabs come back after a restart.",
+   "wait": true,
+   "pause": 0.4
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 900,
+   "unless_open": "stage"
+  },
+  {
+   "cursor": "hide"
+  },
+  {
+   "say": "Beside the terminal is the stage. It holds what you and Claude look at together: screenshots, mockups, pages and video.",
+   "wait": true,
+   "pause": 0.4
+  },
+  {
+   "say": "Here we're working on breeze, a small weather app. Its forecast card squeezes everything into one line of small text, and on a phone it gets cut off.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "wait": 1.5
+  },
+  {
+   "move": {
+    "panel": "stage",
+    "selector": "#stage img",
+    "at": [
+     0.9,
+     0.095
+    ]
+   },
+   "ms": 900
+  },
+  {
+   "wait": 4.5
+  },
+  {
+   "wait": 4.0
+  },
+  {
+   "say": "So let's ask Claude.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 600,
+   "if_open": "stage"
+  },
+  {
+   "cursor": "hide"
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "prompt": "the forecast card is cramped and gets cut off on a phone. how could we make it easier to read?",
+   "typing": 38,
+   "suggest": "sketch a few options",
+   "turns": [
+    {
+     "think": 1.5,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "Let me look at how the card is built."
+      },
+      {
+       "tool": "Read",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.js"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "Read",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.css"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.2,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "Everything goes into a single row of spans, so nothing stands out:\n\n⟦codey:src/card.js:4-11 \"all six values in one line\"⟧\n\nAnd ⟦codey:src/card.css:3⟧ keeps that row from wrapping and hides whatever doesn't fit, which is why it's cut off on a phone."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "say": "When Claude talks about code, it links to it. The lines show right in the conversation, with its note beside them.",
+   "wait": true,
+   "pause": 0.4
+  },
+  {
+   "move": {
+    "term": "card"
+   },
+   "ms": 900
+  },
+  {
+   "say": "One click opens the file, on the very lines.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "wait": 0.5
+  },
+  {
+   "click": {
+    "term": "card"
+   },
+   "ms": 300
+  },
+  {
+   "wait": 3.2
+  },
+  {
+   "click": {
+    "button": "Files and changes"
+   },
+   "ms": 700
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "prompt": "sketch a few options",
+   "typing": 55,
+   "wait": false,
+   "turns": [
+    {
+     "think": 1.5,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "Three layouts for the card."
+      },
+      {
+       "tool": "Write",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/mockups/a.html",
+        "content": "<!doctype html><meta charset=\"utf-8\"><style>\n:root { color-scheme: light dark; } body { margin: 0; padding: 16px; font: 15px system-ui, sans-serif; background: #eef1f5; color: #7d8794; }\n@media (prefers-color-scheme: dark) { body { background: #10151c; } }\n.cap { font: 600 12px system-ui; letter-spacing: .05em; text-transform: uppercase; color: #8d97a5; margin: 0 0 8px 4px; }\n.card { width: 256px; padding: 16px 18px; border-radius: 16px; background: #1a212b; }\n.city { color: #e6ebf1; font-weight: 600; } .w { color: #e6ebf1; }\nsvg { display: block; }\n</style>\n<p class=\"cap\">A · two lines</p>\n<div class=\"card\">\n<div style=\"display:flex;justify-content:space-between\"><span class=\"city\" style=\"font-size:17px\">Bergen</span><span>Light rain</span></div>\n<div style=\"display:flex;align-items:baseline;gap:10px;margin-top:6px\"><span class=\"w\" style=\"font-size:26px\">12°</span><span>H 14° L 9°</span></div>\n<div style=\"font-size:13px;margin-top:4px\">Wind 6 m/s · Humidity 82%</div>\n</div>\n"
+       }
+      },
+      {
+       "tool": "Write",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/mockups/b.html",
+        "content": "<!doctype html><meta charset=\"utf-8\"><style>\n:root { color-scheme: light dark; } body { margin: 0; padding: 16px; font: 15px system-ui, sans-serif; background: #eef1f5; color: #7d8794; }\n@media (prefers-color-scheme: dark) { body { background: #10151c; } }\n.cap { font: 600 12px system-ui; letter-spacing: .05em; text-transform: uppercase; color: #8d97a5; margin: 0 0 8px 4px; }\n.card { width: 256px; padding: 16px 18px; border-radius: 16px; background: #1a212b; }\n.city { color: #e6ebf1; font-weight: 600; } .w { color: #e6ebf1; }\nsvg { display: block; }\n</style>\n<p class=\"cap\">B · big temperature</p>\n<div class=\"card\" style=\"display:flex;align-items:center;gap:14px\">\n<span class=\"w\" style=\"font-size:60px;font-weight:300;line-height:1\">12°</span>\n<div style=\"line-height:1.5\"><div class=\"city\">Bergen</div><div>Light rain</div><div style=\"font-size:13px\">H 14° · L 9°</div></div>\n</div>\n"
+       }
+      },
+      {
+       "tool": "Write",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/mockups/c.html",
+        "content": "<!doctype html><meta charset=\"utf-8\"><style>\n:root { color-scheme: light dark; } body { margin: 0; padding: 16px; font: 15px system-ui, sans-serif; background: #eef1f5; color: #7d8794; }\n@media (prefers-color-scheme: dark) { body { background: #10151c; } }\n.cap { font: 600 12px system-ui; letter-spacing: .05em; text-transform: uppercase; color: #8d97a5; margin: 0 0 8px 4px; }\n.card { width: 256px; padding: 16px 18px; border-radius: 16px; background: #1a212b; }\n.city { color: #e6ebf1; font-weight: 600; } .w { color: #e6ebf1; }\nsvg { display: block; }\n</style>\n<p class=\"cap\">C · big temperature + hours</p>\n<div class=\"card\">\n<div style=\"display:flex;justify-content:space-between\"><span class=\"city\" style=\"font-size:18px\">Bergen</span><span>Light rain</span></div>\n<div style=\"display:flex;align-items:center;gap:10px;margin:6px 0 12px\"><svg width=\"46\" height=\"46\" viewBox=\"0 0 24 24\"><path d=\"M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 15z\" fill=\"#aab6c4\"/><path d=\"M9 18l-1 3M13 18l-1 3M17 18l-1 3\" stroke=\"#6cb4f0\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg><span class=\"w\" style=\"font-size:52px;font-weight:300;line-height:1\">12°</span><span style=\"margin-left:auto;text-align:right;line-height:1.5\">H 14°<br>L 9°</span></div>\n<ol style=\"display:flex;justify-content:space-between;margin:0;padding:10px 0 0;list-style:none;border-top:1px solid #2a3340\"><li style=\"display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px\"><span>13</span><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\"><path d=\"M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 15z\" fill=\"#aab6c4\"/><path d=\"M9 18l-1 3M13 18l-1 3M17 18l-1 3\" stroke=\"#6cb4f0\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg><b class=\"w\" style=\"font-weight:500\">12°</b></li><li style=\"display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px\"><span>14</span><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\"><path d=\"M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 15z\" fill=\"#aab6c4\"/><path d=\"M9 18l-1 3M13 18l-1 3M17 18l-1 3\" stroke=\"#6cb4f0\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg><b class=\"w\" style=\"font-weight:500\">13°</b></li><li style=\"display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px\"><span>15</span><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\"><path d=\"M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 18z\" fill=\"#aab6c4\"/></svg><b class=\"w\" style=\"font-weight:500\">13°</b></li><li style=\"display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px\"><span>16</span><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\"><path d=\"M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 18z\" fill=\"#aab6c4\"/></svg><b class=\"w\" style=\"font-weight:500\">12°</b></li><li style=\"display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px\"><span>17</span><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"5\" fill=\"#f5c451\"/></svg><b class=\"w\" style=\"font-weight:500\">11°</b></li></ol>\n</div>\n"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/mockups/a.html",
+        "title": "A: two lines",
+        "caption": "A: the same values on two lines"
+       }
+      },
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/mockups/b.html",
+        "title": "B: big temperature",
+        "caption": "B: the temperature large, details beside it"
+       }
+      },
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/mockups/c.html",
+        "title": "C: big temperature + hours",
+        "caption": "C: large temperature and the next hours"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "mcp__codey__ask",
+       "input": {
+        "question": "Which layout for the forecast card?",
+        "about": [
+         2,
+         3,
+         4
+        ],
+        "options": [
+         {
+          "label": "A: two lines",
+          "image": "/home/rlunder/demo/breeze/mockups/a.png"
+         },
+         {
+          "label": "B: big temperature",
+          "image": "/home/rlunder/demo/breeze/mockups/b.png"
+         },
+         {
+          "label": "C: big temperature + hours",
+          "image": "/home/rlunder/demo/breeze/mockups/c.png"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "C it is: a large temperature with an icon, and the next hours in a row below."
+      },
+      {
+       "tool": "Edit",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.js",
+        "old_string": "function renderCard(el, f) {",
+        "new_string": "const ICONS = {\n  sun: '<circle cx=\"12\" cy=\"12\" r=\"5\" fill=\"#f5c451\"/>',\n  cloud: '<path d=\"M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 18z\" fill=\"#aab6c4\"/>',\n  rain: '<path d=\"M7 15h10a4 4 0 0 0 0-8 6 6 0 0 0-11.3 1.5A3.3 3.3 0 0 0 7 15z\" fill=\"#aab6c4\"/><path d=\"M9 18l-1 3M13 18l-1 3M17 18l-1 3\" stroke=\"#6cb4f0\" stroke-width=\"1.6\" stroke-linecap=\"round\"/>',\n};\nconst icon = name => `<svg class=\"icon\" viewBox=\"0 0 24 24\">${ICONS[name]}</svg>`;\n\nfunction renderCard(el, f) {"
+       }
+      },
+      {
+       "tool": "Edit",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.js",
+        "old_string": "  el.innerHTML = `\n    <div class=\"line\">\n      <span class=\"city\">${f.city}</span>\n      <span class=\"temp\">${f.temp}°</span>\n      <span class=\"cond\">${f.condition}</span>\n      <span class=\"range\">H ${f.high}° L ${f.low}°</span>\n      <span class=\"wind\">Wind ${f.wind} m/s</span>\n      <span class=\"hum\">Humidity ${f.humidity}%</span>\n    </div>`;\n}",
+        "new_string": "  el.innerHTML = `\n    <header><span class=\"city\">${f.city}</span><span class=\"cond\">${f.condition}</span></header>\n    <div class=\"now\">\n      ${icon(f.icon)}\n      <span class=\"temp\">${f.temp}°</span>\n      <span class=\"range\">H ${f.high}°<br>L ${f.low}°</span>\n    </div>\n    <ol class=\"hours\">\n      ${f.hours.map(h => `<li><span>${h.time}</span>${icon(h.icon)}<b>${h.temp}°</b></li>`).join('')}\n    </ol>\n    <footer>Wind ${f.wind} m/s · Humidity ${f.humidity}%</footer>`;\n}"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "Edit",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.css",
+        "old_string": "body { margin: 0; padding: 16px; background: #10151c; color: #7d8794; font: 12px system-ui, sans-serif; }\n.card { max-width: 296px; padding: 6px 8px; border-radius: 6px; background: #1a212b; }\n.line { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }\n.city, .temp { color: #b8c1cc; }",
+        "new_string": "body { margin: 0; padding: 16px; background: #10151c; color: #7d8794; font: 15px system-ui, sans-serif; }\n.card { max-width: 296px; padding: 18px 20px; border-radius: 16px; background: #1a212b; }\nheader { display: flex; justify-content: space-between; align-items: baseline; }\n.city { color: #e6ebf1; font-size: 20px; font-weight: 600; }\n.now { display: flex; align-items: center; gap: 10px; margin: 6px 0 14px; }\n.now .icon { width: 52px; height: 52px; }\n.temp { color: #f2f5f8; font-size: 56px; font-weight: 300; line-height: 1; }\n.range { margin-left: auto; text-align: right; line-height: 1.5; }\n.hours { display: flex; justify-content: space-between; margin: 0; padding: 12px 0; list-style: none; border-top: 1px solid #2a3340; border-bottom: 1px solid #2a3340; }\n.hours li { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; }\n.hours .icon { width: 24px; height: 24px; }\n.hours b { color: #e6ebf1; font-weight: 500; }\nfooter { margin-top: 12px; font-size: 13px; }"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/shots/after.png",
+        "title": "Forecast card: layout C",
+        "caption": "the card with the new layout"
+       }
+      }
+     ]
+    },
+    {
+     "think": 0.8,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "Done: the card now leads with the temperature, shows the next five hours, and nothing is cut off."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "wait": 5.5
+  },
+  {
+   "say": "Whatever Claude makes lands on the stage too, so you can follow along while it works.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "wait": 11.0
+  },
+  {
+   "say": "And when it's your call, Claude asks, with a picture for every option. You answer with a click.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "move": {
+    "panel": "stage",
+    "selector": ".opt",
+    "text": "A: two lines"
+   },
+   "ms": 800
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "move": {
+    "panel": "stage",
+    "selector": ".opt",
+    "text": "B: big temperature"
+   },
+   "ms": 600
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": ".opt",
+    "text": "C: big temperature"
+   },
+   "ms": 600
+  },
+  {
+   "until": "idle"
+  },
+  {
+   "wait": 1.0
+  },
+  {
+   "queue": [
+    {
+     "think": 1.5,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "Making the temperature larger."
+      },
+      {
+       "tool": "Edit",
+       "input": {
+        "file_path": "/home/rlunder/demo/breeze/src/card.css",
+        "old_string": "font-size: 56px",
+        "new_string": "font-size: 72px"
+       }
+      }
+     ]
+    },
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/shots/bigger.png",
+        "title": "Temperature at 72px",
+        "caption": "a larger temperature"
+       }
+      }
+     ]
+    },
+    {
+     "think": 0.6,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "The temperature is larger now."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "wait": 5.0
+  },
+  {
+   "say": "Feedback goes straight onto the picture. Mark a spot, write a note, and Claude gets exactly what you pointed at.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 800,
+   "unless_open": "stage"
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": ".th",
+    "text": "#5 "
+   },
+   "ms": 600
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": "#noteBtn"
+   },
+   "ms": 600
+  },
+  {
+   "move": {
+    "panel": "stage",
+    "selector": "#stage img",
+    "at": [
+     0.25,
+     0.21
+    ]
+   },
+   "ms": 700
+  },
+  {
+   "drag": {
+    "panel": "stage",
+    "selector": "#stage img",
+    "at": [
+     0.5,
+     0.43
+    ]
+   },
+   "ms": 900
+  },
+  {
+   "wait": 0.3
+  },
+  {
+   "input": "the temperature could be even bigger",
+   "panel": "stage",
+   "selector": ".note input",
+   "typing": 55
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": ".note button[type=submit]"
+   },
+   "ms": 500
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 600,
+   "if_open": "stage"
+  },
+  {
+   "cursor": "hide"
+  },
+  {
+   "until": "busy"
+  },
+  {
+   "until": "idle"
+  },
+  {
+   "wait": 1.0
+  },
+  {
+   "tab": "docs",
+   "prompt": "tidy up the getting started page and fix its links",
+   "typing": 1,
+   "wait": false,
+   "turns": [
+    {
+     "think": 14,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "I tightened the intro and fixed the two broken links (configuration and deploying)."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "prompt": "wrap up",
+   "typing": 60,
+   "turns": [
+    {
+     "think": 1.0,
+     "speed": 900,
+     "blocks": [
+      {
+       "tool": "mcp__codey__show",
+       "input": {
+        "path": "/home/rlunder/demo/breeze/shots/before-after.png",
+        "title": "Before and after",
+        "present": "quiet"
+       }
+      }
+     ]
+    },
+    {
+     "think": 0.8,
+     "speed": 900,
+     "blocks": [
+      {
+       "text": "The forecast card is readable now, on a phone too:\n\n⟦codey:#7⟧\n\nThe layout is in ⟦codey:src/card.js:8-21⟧ and the sizes in ⟦codey:src/card.css⟧."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "wait": 6.0
+  },
+  {
+   "say": "Results can sit inline too, right where Claude talks about them.",
+   "wait": true,
+   "pause": 0.4
+  },
+  {
+   "say": "Compare two versions side by side.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 800,
+   "unless_open": "stage"
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": ".th",
+    "text": "#6 "
+   },
+   "ms": 700
+  },
+  {
+   "wait": 0.4
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": "#cmpBtn"
+   },
+   "ms": 600
+  },
+  {
+   "click": {
+    "panel": "stage",
+    "selector": ".th",
+    "text": "#1 "
+   },
+   "ms": 700,
+   "unless": {
+    "panel": "stage",
+    "selector": ".cmp"
+   }
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "move": {
+    "panel": "stage",
+    "selector": ".cmp",
+    "at": [
+     0.2,
+     0.55
+    ]
+   },
+   "ms": 600
+  },
+  {
+   "drag": {
+    "panel": "stage",
+    "selector": ".cmp",
+    "at": [
+     0.85,
+     0.55
+    ]
+   },
+   "ms": 1400
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "click": {
+    "button": "Stage (Ctrl"
+   },
+   "ms": 600,
+   "if_open": "stage"
+  },
+  {
+   "say": "And the files panel shows everything the branch has changed, as a diff, without leaving the session.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "click": {
+    "button": "Files and changes"
+   },
+   "ms": 800,
+   "unless_open": "files"
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "click": {
+    "panel": "files",
+    "selector": "#changesBtn"
+   },
+   "ms": 700
+  },
+  {
+   "wait": 0.8
+  },
+  {
+   "click": {
+    "panel": "files",
+    "selector": "#tree .row",
+    "text": "card.css"
+   },
+   "ms": 700
+  },
+  {
+   "wait": 3.0
+  },
+  {
+   "click": {
+    "button": "Files and changes"
+   },
+   "ms": 700
+  },
+  {
+   "say": "Many sessions, one window: when another tab finishes, codey marks it, so nothing waits on you unseen.",
+   "wait": false,
+   "pause": 0.4
+  },
+  {
+   "move": {
+    "tab": "docs"
+   },
+   "ms": 900
+  },
+  {
+   "wait": 0.6
+  },
+  {
+   "click": {
+    "tab": "docs"
+   },
+   "ms": 300
+  },
+  {
+   "wait": 3.0
+  },
+  {
+   "click": {
+    "tab": "breeze"
+   },
+   "ms": 800
+  },
+  {
+   "cursor": "hide"
+  },
+  {
+   "wait": 2.5
+  },
+  {
+   "say": "codey. A terminal made for Claude Code.",
+   "wait": true,
+   "pause": 1.5
+  }
+ ]
+}

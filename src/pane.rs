@@ -381,13 +381,62 @@ impl App {
             "record" => {
                 let conn = conn.clone();
                 let fps = req["fps"].as_u64().unwrap_or(30).clamp(1, 60) as u32;
-                self.record_start(req["path"].as_str().unwrap_or_default(), fps, move |res| reply_later(conn, done_json(res)));
+                let window = self.win_of(&tab.page).map(|w| w.window.clone().upcast());
+                self.record_start(window, req["path"].as_str().unwrap_or_default(), fps, move |res| reply_later(conn, done_json(res)));
                 None
             }
             "record-stop" => {
                 let conn = conn.clone();
                 self.record_stop(move |res| reply_later(conn, done_json(res)));
                 None
+            }
+            "panel-visible" => {
+                let Some(panel) = req["panel"].as_str().and_then(Panel::from_name) else { return err("no such panel".into()) };
+                Some(json!({ "ok": true, "visible": self.panel_visible(&tab, panel) }))
+            }
+            "zoom" => {
+                let before = self.font_scale.get();
+                if let Some(scale) = req["scale"].as_f64() {
+                    self.zoom(scale.clamp(0.5, 4.0));
+                }
+                if let Some(pages) = req["pages"].as_f64() {
+                    let demo: Vec<Rc<Tab>> = self.tabs.borrow().iter().filter(|t| t.record.borrow().demo).cloned().collect();
+                    for t in demo {
+                        self.ensure_web(&t).set_zoom_level(pages);
+                        if let Ok(web) = self.panel_widget(&t, Panel::Files).downcast::<webkit::WebView>() {
+                            web.set_zoom_level(pages);
+                        }
+                    }
+                }
+                Some(json!({ "ok": true, "scale": before }))
+            }
+            "window-monitor" => {
+                let Some(win) = self.win_of(&tab.page) else { return err("the tab has no window".into()) };
+                let name = req["monitor"].as_str().unwrap_or_default();
+                if name.is_empty() {
+                    win.window.unfullscreen();
+                    return Some(json!({ "ok": true }));
+                }
+                let monitors = gtk::gdk::Display::default().map(|d| d.monitors()).into_iter().flat_map(|l| l.iter::<gtk::gdk::Monitor>().flatten().collect::<Vec<_>>());
+                let pick = monitors.into_iter().find(|m| {
+                    let c = m.connector().map(|c| c.to_string()).unwrap_or_default();
+                    if name == "builtin" { ["eDP", "LVDS", "DSI"].iter().any(|p| c.starts_with(p)) } else { c == name }
+                });
+                let Some(monitor) = pick else { return err(format!("no monitor {name}")) };
+                win.window.fullscreen();
+                let g = monitor.geometry();
+                Some(json!({ "ok": true, "width": g.width(), "height": g.height() }))
+            }
+            "window-size" => {
+                let Some(win) = self.win_of(&tab.page) else { return err("the tab has no window".into()) };
+                let want = (req["width"].as_i64().unwrap_or(0) as i32, req["height"].as_i64().unwrap_or(0) as i32);
+                if want.0 > 0 && want != (win.window.width(), win.window.height()) {
+                    if win.window.is_maximized() {
+                        win.window.unmaximize();
+                    }
+                    win.window.set_default_size(want.0, want.1);
+                }
+                Some(json!({ "ok": true, "width": win.window.width(), "height": win.window.height() }))
             }
             "caption" => {
                 let Some(win) = self.win_of(&tab.page) else { return err("the tab has no window".into()) };
@@ -429,12 +478,14 @@ impl App {
             }
             "close" => {
                 let fresh = req["fresh"].as_bool().unwrap_or(false);
+                let keep: Vec<&str> = req["keep"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 let title = req["title"].as_str().map(str::to_lowercase);
                 let targets: Vec<Rc<Tab>> = self
                     .tabs
                     .borrow()
                     .iter()
                     .filter(|t| t.uid != tab.uid)
+                    .filter(|t| !keep.contains(&t.uid.as_str()))
                     .filter(|t| {
                         let r = t.record.borrow();
                         let never_used = match (&r.session_id, &r.transcript) {
@@ -442,7 +493,7 @@ impl App {
                             (Some(_), Some(path)) => !std::path::Path::new(path).is_file(),
                             (Some(id), None) => !crate::claude::has_transcript(id),
                         };
-                        (fresh && never_used)
+                        (fresh && (never_used || (!keep.is_empty() && r.demo)))
                             || title
                                 .as_deref()
                                 .is_some_and(|w| t.page.title().to_lowercase() == w)
@@ -772,13 +823,18 @@ impl App {
                 let place = region
                     .map(|r| format!(" (region x {}, y {}, {}×{} px)", r.x, r.y, r.w, r.h))
                     .unwrap_or_default();
-                let file = entry.source.clone().unwrap_or(entry.file.clone());
+                let demo = tab.record.borrow().demo;
+                let shown = |p: &str| match (demo, crate::state::home_dir()) {
+                    (true, home) if p.starts_with(&format!("{home}/")) => format!("~{}", &p[home.len()..]),
+                    _ => p.to_string(),
+                };
+                let file = shown(&entry.source.clone().unwrap_or(entry.file.clone()));
                 let note = format!(
                     "[codey] {} on #{} \"{}\"{place}: {text}  (file: {file}; snapshot: {})",
-                    user_name(),
+                    if demo { "You".to_string() } else { user_name() },
                     entry.n,
                     entry.title,
-                    entry.file
+                    shown(&entry.file)
                 );
                 tab.notes.borrow_mut().push(note);
                 self.deliver_notes(tab);
