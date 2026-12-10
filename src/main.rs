@@ -226,7 +226,7 @@ impl App {
     fn current_cwd(&self) -> String {
         self.current_tab()
             .map(|t| t.record.borrow().cwd.clone())
-            .unwrap_or_else(state::home_dir)
+            .unwrap_or_else(|| self.config.borrow().start_dir())
     }
 
     fn ending(&self) -> bool {
@@ -1084,7 +1084,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         let win = app.wins()[0].clone();
         app.open_tab_in(
             &win,
-            TabRecord::new(state::home_dir(), app.config.borrow().claude_args.clone()),
+            TabRecord::new(app.config.borrow().start_dir(), app.config.borrow().claude_args.clone()),
             true,
         );
     }

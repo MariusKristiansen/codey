@@ -94,6 +94,9 @@ pub struct SavedWindow {
 pub struct Config {
     pub font: String,
     pub claude_args: Vec<String>,
+    /// Folder the first tab (and any session with no folder to inherit) starts
+    /// in. `~` is expanded; unset or not a folder: the home folder.
+    pub default_dir: Option<String>,
     pub scrollback_lines: i64,
     pub stage_max_gb: f64,
     pub stage_keep_per_tab: usize,
@@ -106,11 +109,31 @@ impl Default for Config {
         Config {
             font: "Monospace 11".into(),
             claude_args: vec!["--enable-auto-mode".into()],
+            default_dir: None,
             scrollback_lines: 100_000,
             stage_max_gb: 5.0,
             stage_keep_per_tab: 10,
             stage_orphan_days: 14,
             stage_max_file_gb: 1.0,
+        }
+    }
+}
+
+impl Config {
+    pub fn start_dir(&self) -> String {
+        let Some(dir) = self.default_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) else {
+            return home_dir();
+        };
+        let path = match dir.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                home().join(rest.trim_start_matches('/'))
+            }
+            _ => PathBuf::from(dir),
+        };
+        if path.is_absolute() && path.is_dir() {
+            path.to_string_lossy().into_owned()
+        } else {
+            home_dir()
         }
     }
 }
