@@ -381,6 +381,7 @@ impl App {
             .build();
 
         let gaps = gapview::GapView::new(&scrolled, &term);
+        gaps.set_gaps(self.config.inline_gaps);
         let paned = gtk::Paned::builder()
             .orientation(gtk::Orientation::Horizontal)
             .start_child(&gaps)

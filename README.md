@@ -124,12 +124,14 @@ Everything else is in the [reference](#reference) below. If something seems off,
   "stage_max_gb": 5,
   "stage_keep_per_tab": 10,
   "stage_orphan_days": 14,
-  "stage_max_file_gb": 1
+  "stage_max_file_gb": 1,
+  "inline_gaps": true
 }
 ```
 
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
+- `inline_gaps: false` turns off the gaps codey opens in the terminal for inline stage entries and code cards: a code link on a line of its own is drawn as a short link, like one inside a sentence, and a stage entry's marker stays as text. Use it with Claude Code's full-screen mode (`"tui": "fullscreen"`): there the terminal has no scrollback, so the text a gap shifts above the top of the window can't be scrolled back to.
 
 codey keeps its tabs in `~/.local/state/codey/tabs.json`. Each time the number of tabs drops, the previous state is saved in `~/.local/state/codey/history/<unix-time>.json` (the last 30); copy one over `tabs.json` while codey is closed to get those tabs back.
 
