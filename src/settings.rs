@@ -24,7 +24,25 @@ fn claude_flags() -> Vec<String> {
     flags
 }
 
+#[link(name = "fontconfig")]
+unsafe extern "C" {
+    fn FcInitBringUptoDate() -> i32;
+}
+
+/// Picks up fonts installed since codey started: fontconfig rescans its
+/// folders and Pango drops its cached font list.
+fn refresh_fonts(widget: &impl IsA<gtk::Widget>) {
+    // SAFETY: fontconfig's own reload entry point; takes no arguments and only touches fontconfig's global state on this thread.
+    unsafe {
+        FcInitBringUptoDate();
+    }
+    if let Some(map) = widget.as_ref().pango_context().font_map() {
+        gtk::pango::prelude::FontMapExt::changed(&map);
+    }
+}
+
 pub fn present(parent: &impl IsA<gtk::Widget>, config: Config, apply: impl Fn(Config) + 'static) {
+    refresh_fonts(parent);
     let dialog = adw::PreferencesDialog::builder().title("Settings").search_enabled(true).build();
     let config = Rc::new(RefCell::new(config));
     let apply = Rc::new(apply);
