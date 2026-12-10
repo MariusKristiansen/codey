@@ -80,7 +80,7 @@ pub fn ask_request(question: &str, options: &[(String, Option<String>)], about: 
     json!({ "cmd": "ask", "question": question, "options": options, "about": about })
 }
 
-const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen | codey debug feed <text> | codey debug type <text> | codey debug cursor move|click|hide [<target json>] [ms] | codey debug record <file.mp4> [fps] | codey debug record stop | codey debug shot <png> | codey debug action <name> [string target] | codey debug text <text>   (into the focused field)";
+const DEBUG_USAGE: &str = "usage: codey debug js [--panel files] <expression> | codey debug errors | codey debug screen [--html] | codey debug feed <text> | codey debug type <text> | codey debug cursor move|click|hide [<target json>] [ms] | codey debug record <file.mp4> [fps] | codey debug record stop | codey debug shot <png> | codey debug action <name> [string target] | codey debug text <text>   (into the focused field)";
 
 /// `file:12` → (`file`, Some(12)), when the file doesn't itself end that way.
 pub fn open_request(path: &str, line: Option<u64>, end: Option<u64>, note: Option<&str>) -> Value {
@@ -234,7 +234,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                     _ => json!({ "cmd": "debug-js", "expr": args.get(2).ok_or_else(usage)? }),
                 },
                 "errors" => json!({ "cmd": "debug-errors" }),
-                "screen" => json!({ "cmd": "debug-screen" }),
+                "screen" => json!({ "cmd": "debug-screen", "html": args.get(2).is_some_and(|a| a == "--html") }),
                 "feed" => json!({ "cmd": "debug-feed", "text": args[2..].join(" ") }),
                 "type" => json!({ "cmd": "debug-type", "text": args[2..].join(" ") }),
                 "record" => match args.get(2).map(String::as_str) {

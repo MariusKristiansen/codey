@@ -240,7 +240,38 @@ impl App {
             let Run::Slash(name) = &command.run else { return };
             let rest: Vec<String> = command.args.iter().filter_map(|a| values.get(&a.key)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
             let line = if rest.is_empty() { format!("/{name}") } else { format!("/{name} {}", rest.join(" ")) };
-            type_command(&tab, &line);
+            let Some(typed) = typed_prompt(&tab.term).filter(|t| !t.is_empty()) else {
+                type_command(&tab, &line);
+                return;
+            };
+            let shown: String = typed.chars().take(200).collect();
+            let dialog = adw::AlertDialog::new(
+                Some("The prompt already has text"),
+                Some(&format!("“{shown}”\n\n{line} would be added after it and sent together as one message.")),
+            );
+            dialog.add_response("cancel", "Cancel");
+            dialog.add_response("send", "Send together");
+            if !tab.was_busy.get() {
+                dialog.add_response("clear", "Clear and send");
+            }
+            let weak_clear = Rc::downgrade(&tab);
+            let cleared_line = line.clone();
+            dialog.connect_response(Some("clear"), move |_, _| {
+                if let Some(tab) = weak_clear.upgrade() {
+                    clear_then_type(&tab, &cleared_line);
+                }
+            });
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_close_response("cancel");
+            let weak_tab = Rc::downgrade(&tab);
+            dialog.connect_response(Some("send"), move |_, _| {
+                if let Some(tab) = weak_tab.upgrade() {
+                    type_command(&tab, &line);
+                }
+            });
+            if let Some(window) = tab.term.root().and_downcast::<gtk::Window>() {
+                dialog.present(Some(&window));
+            }
         });
     }
 
@@ -408,6 +439,63 @@ impl App {
     }
 }
 
+/// The text in Claude Code's prompt box on `screen`: the lines from the last
+/// `❯` up to the rule under it. None when no prompt box is showing.
+fn prompt_text(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let start = lines.iter().rposition(|l| l.trim_start().starts_with('❯'))?;
+    let mut text = Vec::new();
+    for (i, line) in lines[start..].iter().enumerate() {
+        let line = line.trim_end();
+        if line.chars().next().is_some_and(|c| c == '─') {
+            break;
+        }
+        text.push(if i == 0 { line.trim_start().trim_start_matches('❯').trim() } else { line.trim() });
+    }
+    Some(text.join("\n").trim().to_string())
+}
+
+/// What the user has typed in the tab's Claude prompt. With the cursor right
+/// after `❯` on a one-line prompt the prompt is empty: what follows is Claude
+/// Code's placeholder, which reads like text on the screen.
+fn typed_prompt(term: &vte::Terminal) -> Option<String> {
+    let screen = term.text_format(vte::Format::Text).map(|t| t.to_string()).unwrap_or_default();
+    let text = prompt_text(&screen)?;
+    let (col, row) = term.cursor_position();
+    let line = term.text_range_format(vte::Format::Text, row, 0, row, term.column_count() - 1).0.map(|s| s.to_string()).unwrap_or_default();
+    let at_start = line.trim_start().starts_with('❯') && col <= (line.find('❯').unwrap_or(0) + 2) as i64;
+    Some(if at_start && !text.contains('\n') { String::new() } else { text })
+}
+
+/// Clears Claude Code's prompt (Ctrl+C, only while Claude is idle, since it
+/// also interrupts a turn) and types `line` once the screen shows it empty.
+fn clear_then_type(tab: &Rc<Tab>, line: &str) {
+    if !tab.running.get() || tab.was_busy.get() {
+        return;
+    }
+    tab.term.feed_child(b"\x03");
+    let weak = Rc::downgrade(tab);
+    let line = line.to_string();
+    let tries = std::cell::Cell::new(0);
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        let Some(tab) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if typed_prompt(&tab.term).is_some_and(|t| t.is_empty()) {
+            type_command(&tab, &line);
+            return glib::ControlFlow::Break;
+        }
+        tries.set(tries.get() + 1);
+        if tries.get() < 20 {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(window) = tab.term.root().and_downcast::<gtk::Window>() {
+            let dialog = adw::AlertDialog::new(Some("The prompt didn't clear"), Some(&format!("{line} wasn't sent.")));
+            dialog.add_response("ok", "OK");
+            dialog.present(Some(&window));
+        }
+        glib::ControlFlow::Break
+    });
+}
+
 /// Types a command into the tab's Claude prompt and submits it, as if typed.
 fn type_command(tab: &Rc<Tab>, line: &str) {
     if !tab.running.get() {
@@ -416,6 +504,19 @@ fn type_command(tab: &Rc<Tab>, line: &str) {
     tab.term.feed_child(line.as_bytes());
     let term = tab.term.clone();
     glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || term.feed_child(b"\r"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_text;
+
+    #[test]
+    fn reads_the_prompt_box() {
+        let rule = "─".repeat(20);
+        assert_eq!(prompt_text(&format!("❯ earlier\nout\n{rule}\n❯ \n{rule}\n  ⏵⏵ auto mode")).as_deref(), Some(""));
+        assert_eq!(prompt_text(&format!("{rule}\n❯ half a\n  thought\n{rule}\n")).as_deref(), Some("half a\nthought"));
+        assert_eq!(prompt_text("no prompt here"), None);
+    }
 }
 
 fn short_folder(path: &str) -> String {

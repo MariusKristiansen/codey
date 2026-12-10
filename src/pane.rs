@@ -497,9 +497,10 @@ impl App {
                 })
             }
             "debug-screen" => {
+                let format = if req["html"] == true { vte::Format::Html } else { vte::Format::Text };
                 let text = tab
                     .term
-                    .text_format(vte::Format::Text)
+                    .text_format(format)
                     .map(|t| t.to_string())
                     .unwrap_or_default();
                 Some(json!({ "ok": true, "result": text }))
