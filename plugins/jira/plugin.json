@@ -1,0 +1,7 @@
+{
+  "name": "jira",
+  "description": "Jira issues, through the jira CLI (jira-cli)",
+  "run": ["python3", "jira.py"],
+  "requires": [["jira", "me"]],
+  "timeout": 20
+}

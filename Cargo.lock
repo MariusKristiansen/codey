@@ -86,6 +86,7 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
+ "onig",
  "pulldown-cmark",
  "serde",
  "serde_json",

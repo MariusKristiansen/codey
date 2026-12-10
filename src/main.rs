@@ -18,7 +18,9 @@ mod mcp;
 mod menu;
 mod narrate;
 mod pane;
+mod plugin;
 mod record;
+mod refcard;
 mod search;
 mod settings;
 mod shell;
@@ -85,6 +87,8 @@ struct Tab {
     toasts_ready: Cell<bool>,
     toast_height: Cell<i32>,
     toast_queue: RefCell<Vec<String>>,
+    /// Plug-in badges as (text, reference), shown after the tab's name.
+    badges: RefCell<Vec<(String, String)>>,
 }
 
 /// One codey window. Tabs move between windows by dragging them (AdwTabView
@@ -98,6 +102,7 @@ struct Win {
     doctor_banner: adw::Banner,
     pointer: cursor::Pointer,
     caption: gtk::Label,
+    badges: gtk::Box,
 }
 
 struct App {
@@ -124,6 +129,12 @@ struct App {
     restart_from: RefCell<Option<String>>,
     findings: RefCell<Vec<doctor::Finding>>,
     runtime_findings: RefCell<Vec<doctor::Finding>>,
+    plugins: RefCell<Rc<Vec<plugin::Plugin>>>,
+    ref_terms: RefCell<Vec<glib::WeakRef<vte::Terminal>>>,
+    badges_running: Cell<bool>,
+    badge_timer: RefCell<Option<glib::SourceId>>,
+    /// (repository, branch, plug-in) -> (when to ask again, badge).
+    badge_cache: RefCell<HashMap<(String, String, String), (std::time::Instant, Option<(String, String)>)>>,
 }
 
 pub(crate) fn shell() -> String {
@@ -327,7 +338,7 @@ impl App {
             return;
         }
         tab.term.reset(true, true);
-        tab.page.set_title(&title_for(&tab.record.borrow()));
+        self.retitle(tab);
         tab.page.set_indicator_icon(None::<&gio::Icon>);
         self.spawn(tab);
     }
@@ -419,6 +430,7 @@ impl App {
             toasts_ready: Cell::new(false),
             toast_height: Cell::new(0),
             toast_queue: RefCell::new(Vec::new()),
+            badges: RefCell::new(Vec::new()),
             pid: Cell::new(0),
             running: Cell::new(false),
             record: RefCell::new(record),
@@ -440,6 +452,10 @@ impl App {
         });
         self.tabs.borrow_mut().push(tab.clone());
         self.load_store(&tab);
+        self.attach_refs(&tab.term, &tab);
+        if !self.plugins.borrow().is_empty() {
+            self.refresh_badges();
+        }
         {
             let weak_tab = Rc::downgrade(&tab);
             let weak_app = Rc::downgrade(self);
@@ -678,7 +694,9 @@ impl App {
                     }
                 }
                 let r = tab.record.borrow();
-                tab.page.set_title(r.name.as_deref().unwrap_or("claude"));
+                drop(r);
+                self.retitle(tab);
+                let r = tab.record.borrow();
                 tab.page.set_tooltip(&format!(
                     "{}\n{}",
                     r.cwd,
@@ -701,7 +719,7 @@ impl App {
                     r.session_id = Some(s.session_id.clone());
                     r.name = s.name.clone();
                 }
-                tab.page.set_title(s.name.as_deref().unwrap_or("claude"));
+                self.retitle(tab);
                 tab.page
                     .set_tooltip(&format!("{}\n{}", s.cwd, s.session_id));
                 let busy = s.busy();
@@ -796,6 +814,7 @@ impl App {
     fn all_findings(&self) -> Vec<doctor::Finding> {
         let mut all = self.findings.borrow().clone();
         all.extend(self.runtime_findings.borrow().iter().cloned());
+        all.extend(self.plugin_findings());
         all
     }
 
@@ -1020,6 +1039,11 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         restart_from: RefCell::new(None),
         findings: RefCell::new(Vec::new()),
         runtime_findings: RefCell::new(Vec::new()),
+        plugins: RefCell::new(Rc::new(Vec::new())),
+        ref_terms: RefCell::new(Vec::new()),
+        badges_running: Cell::new(false),
+        badge_timer: RefCell::new(None),
+        badge_cache: RefCell::new(HashMap::new()),
     });
     if let Some(display) = gdk::Display::default() {
         menu::install_css(&display);
@@ -1027,6 +1051,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     }
     appmenu::set_accels(gapp);
     app.start_socket();
+    app.load_plugins();
     app.register_file_scheme();
     watch_for_shutdown(&app);
 
@@ -1156,6 +1181,9 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     tab_list.set_margin_start(6);
     tab_list.set_has_frame(false);
     tab_list.add_css_class("codey-tablist");
+    let badges = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    badges.set_valign(gtk::Align::Center);
+    side_end.append(&badges);
     side_end.append(&tab_list);
     quiet_button.set_valign(gtk::Align::Center);
     side_end.append(&quiet_button);
@@ -1213,6 +1241,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         doctor_banner: doctor_banner.clone(),
         pointer,
         caption,
+        badges,
     });
     app.windows.borrow_mut().push(win.clone());
 
@@ -1438,6 +1467,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
                 t.term.grab_focus();
             }
             app.sync_quiet_button();
+            app.sync_badges();
             app.save_if_changed();
         }
     });

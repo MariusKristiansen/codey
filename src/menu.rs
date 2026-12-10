@@ -6,6 +6,16 @@ use std::rc::Rc;
 
 const CSS: &str = "
 .codey-dot { font-size: 10px; }
+.codey-ref > contents { padding: 12px 14px; }
+.codey-ref-title { font-weight: bold; font-size: 1.1em; }
+.codey-ref-state { font-size: 0.85em; font-weight: bold; padding: 1px 8px; border-radius: 99px; background-color: alpha(currentColor, 0.12); }
+.codey-ref-state.tone-good { color: #8fbf7f; background-color: alpha(#8fbf7f, 0.15); }
+.codey-ref-state.tone-bad { color: #e06c75; background-color: alpha(#e06c75, 0.15); }
+.codey-ref-state.tone-warn { color: #e5c07b; background-color: alpha(#e5c07b, 0.15); }
+.codey-ref-state.tone-accent { color: #b294bb; background-color: alpha(#b294bb, 0.18); }
+.codey-ref-chip { padding: 1px 8px; min-height: 22px; border-radius: 99px; font-size: 0.9em; }
+.codey-badge { padding: 0 6px; min-height: 24px; font-size: 0.85em; opacity: 0.8; }
+.codey-badge:hover { opacity: 1; }
 .codey-dot.busy { color: #f0c674; }
 .codey-dot.attn { color: #e8875f; }
 .codey-dot.idle { color: alpha(currentColor, 0.3); }

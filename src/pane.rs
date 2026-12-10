@@ -496,6 +496,12 @@ impl App {
                     None => json!({ "ok": false, "error": "no text field has focus" }),
                 })
             }
+            "debug-ref" => {
+                let text = req["text"].as_str().unwrap_or_default();
+                let (w, h) = (tab.term.width() as f64, tab.term.height() as f64);
+                self.show_ref(&tab, &tab.term, w / 3.0, h / 4.0, text);
+                Some(json!({ "ok": true, "result": "opened" }))
+            }
             "debug-screen" => {
                 let format = if req["html"] == true { vte::Format::Html } else { vte::Format::Text };
                 let text = tab

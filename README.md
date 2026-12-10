@@ -33,6 +33,7 @@ codey is an independent project, not made by or affiliated with Anthropic. It ru
   sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel vte291-gtk4-devel webkitgtk6.0-devel
   ```
 
+- **Optional:** [`gh`](https://cli.github.com) logged in, for GitHub pull requests and issues, and [`jira`](https://github.com/ankitpokhrel/jira-cli) configured, for Jira issues (see [References and plug-ins](#references-and-plug-ins)). Each is used only if it's there.
 - **Optional:** `ffmpeg` (preview frames for videos on the stage) and `git` (the files panel's branch and changes; you have it already if you use Claude Code on repositories).
 
 ### Build and install
@@ -266,13 +267,51 @@ The filter box matches every word anywhere in the path (Enter opens the first hi
 
 Claude can point you at code: the `open_file` MCP tool (or `codey open <file>[:line[-end]] [--note N]` from a shell) opens the panel on that file in File mode, scrolled to the line or range with a mark on it and the note as a speech bubble under it (switching to All if the file isn't among the changes); a folder opens expanded. A file outside the tab's folders adds its repository (or, outside any, its folder) to the tree as a top node for the rest of the session. Markdown opened at a line shows its source.
 
+## References and plug-ins
+
+Pull requests and issues mentioned in a terminal are clickable: `DUT-1751`, `#1045`, `PR 1045`, `owner/repo#12` and GitHub links. A click opens a card with what the reference is:
+
+- **For a pull request:** title, state, checks, review, branch, author and when it last changed.
+- **For a Jira issue:** summary, status, type, priority, assignee, sprint and parent.
+- **Mentions:** other references in the card (a PR's `DUT-1751`, an issue's parent and links). Click one to see its card, and the back arrow to return.
+- **Related:** items other plug-ins find for it, such as the pull requests that mention a Jira issue.
+- **Being worked on in:** the tabs whose branch is the PR's branch or contains the issue key. Click to go there.
+- **Buttons:** open it in GitHub or Jira, or **Add to prompt**, which pastes a one-line summary into Claude's prompt without sending it.
+
+A bare `#1045` is looked up in the tab's GitHub repositories (the tab's folder and the repositories the files panel shows). A tab's own references show after its name in the tab bar and as buttons in the header: its branch's Jira key, and its open PR with ✓, ✗ or ● for passed, failed or running checks. Badges are refreshed per repository and branch, every 2 minutes for an open PR, every 30 seconds while its checks run, and three times less often for repositories no selected tab has.
+
+### Plug-ins
+
+codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is a folder with a `plugin.json` and a program in any language. The two built-in ones (`plugins/github` and `plugins/jira`, Python scripts calling `gh` and `jira`) are packed into codey and unpacked to `~/.local/share/codey/plugins/` at start. Your own go in `~/.config/codey/plugins/<name>/`; one with a built-in's name replaces it. Plug-ins run with your permissions, so codey loads only these two places, never plug-ins from a project folder. **Check codey** in the main menu lists each plug-in as on or off, and why.
+
+```json
+{
+  "name": "github",
+  "description": "GitHub pull requests and issues, through the gh CLI",
+  "run": ["python3", "github.py"],
+  "requires": [["gh", "auth", "status"]],
+  "timeout": 20
+}
+```
+
+`run` is started in the plug-in's folder. If any `requires` command fails, the plug-in is off. For each request codey starts `run`, writes one JSON object to its stdin and reads one JSON object from its stdout; `{"error": "…"}` is an error. Requests:
+
+| `request` | Also sent | Answer |
+|---|---|---|
+| `patterns` | | `{"patterns": [regex, …]}`: what its references look like (PCRE; asked once at start) |
+| `lookup` | `ref`, `context` | `{"cards": [card, …]}`, more than one when a reference is ambiguous |
+| `related` | `ref` (another plug-in's card id), `context` | `{"items": [{"ref", "label", "state"}, …]}` |
+| `badge` | `repo`, `patterns` (its own) | `{"text", "ref", "refresh": seconds}`, or `{}` for none |
+
+`context` is `{"repos": [repo, …]}` for the tab, and a `repo` is `{"root", "branch", "remotes": {"origin": url, …}}`. A card is `{"kind", "id", "title", "state": {"label", "tone"}, "facts": [[label, value], …], "links": [{"label", "url"}], "refs": [reference, …], "branches": [branch, …], "note"}`. `tone` is `good`, `bad`, `warn`, `accent` or `neutral`. `branches` are the branch names, or parts of them, that mean someone is working on it. `note` is the line **Add to prompt** pastes. codey also scans `title` and `branches` with every plug-in's patterns for the Mentions row, so plug-ins needn't know about each other.
+
 ## The terminal panel
 
 A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder the first time the panel opens. It keeps running while the panel is hidden, so Ctrl+` flips between Claude and the shell without losing what is in it; pin it to keep both side by side. It uses the same font, colours, scrollback and zoom as the Claude terminal, and has `CODEY_TAB` and `CODEY_SOCKET` set, so `codey show` and `codey open` from it act on this tab. Exiting the shell closes the panel; the next open starts a fresh one. Closing the tab ends the shell.
 
 # Development
 
-`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
+`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, open a reference's card with `codey debug ref DUT-1751`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
 
 Working on the GNOME extension: `gnome-extension/tools/deploy.sh` hot-reloads changes to its `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
 

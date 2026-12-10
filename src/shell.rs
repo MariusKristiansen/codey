@@ -26,6 +26,7 @@ impl App {
         }
         let term = vte::Terminal::new();
         self.style_term(&term);
+        self.attach_refs(&term, tab);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&term)

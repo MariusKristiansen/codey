@@ -1,0 +1,7 @@
+{
+  "name": "github",
+  "description": "GitHub pull requests and issues, through the gh CLI",
+  "run": ["python3", "github.py"],
+  "requires": [["gh", "auth", "status"]],
+  "timeout": 20
+}
