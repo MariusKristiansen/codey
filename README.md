@@ -294,7 +294,7 @@ codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is
 }
 ```
 
-`run` is started in the plug-in's folder. If any `requires` command fails, the plug-in is off. For each request codey starts `run`, writes one JSON object to its stdin and reads one JSON object from its stdout; `{"error": "…"}` is an error. Requests:
+`run` is started in the plug-in's folder, with the `PATH` of your interactive shell (so tools from brew or nvm are found when codey was started from the desktop). If any `requires` command fails, the plug-in is off. For each request codey starts `run`, writes one JSON object to its stdin and reads one JSON object from its stdout; `{"error": "…"}` is an error. Requests:
 
 | `request` | Also sent | Answer |
 |---|---|---|

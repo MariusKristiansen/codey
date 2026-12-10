@@ -106,7 +106,30 @@ fn manifests() -> Vec<(PathBuf, Result<Manifest, String>)> {
     by_name.into_values().collect()
 }
 
-fn run_with_timeout(mut cmd: Command, input: Option<String>, timeout: Duration) -> Result<std::process::Output, String> {
+/// PATH from the user's interactive shell, so tools installed by brew, nvm and
+/// the like are found even when codey was started from the desktop.
+fn shell_path() -> Option<&'static str> {
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let mut cmd = Command::new(crate::shell());
+        cmd.args(["-ic", "printf '\\n@@%s@@' \"$PATH\""]);
+        let out = run_with_timeout_in(cmd, None, Duration::from_secs(10), None).ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let start = text.rfind("@@/")? + 2;
+        let end = start + text[start..].find("@@")?;
+        Some(text[start..end].to_string())
+    })
+    .as_deref()
+}
+
+fn run_with_timeout(cmd: Command, input: Option<String>, timeout: Duration) -> Result<std::process::Output, String> {
+    run_with_timeout_in(cmd, input, timeout, shell_path())
+}
+
+fn run_with_timeout_in(mut cmd: Command, input: Option<String>, timeout: Duration, path: Option<&str>) -> Result<std::process::Output, String> {
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
