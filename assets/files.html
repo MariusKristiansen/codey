@@ -25,7 +25,6 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cantarell", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
 .body { --side: max(190px, 32%); flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: clamp(140px, var(--side), calc(100% - 220px)) 1fr; }
 .grip { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; z-index: 5; cursor: col-resize; }
-.grip.hot, .body.dragging .grip { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
 .body.dragging, .body.dragging * { cursor: col-resize !important; user-select: none; }
 .body.dragging iframe { pointer-events: none; }
 @media (max-width: 620px) { .body { grid-template-columns: 1fr; grid-template-rows: 42% 1fr; } .side { border-right: 0; border-bottom: 1px solid var(--line); } .grip { display: none; } }
@@ -784,18 +783,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   };
   {
     const grip = $('grip'), body = document.querySelector('.body');
-    let width = 0, last = null;
-    // WebKit's :hover follows layout changes under a still pointer and misses leaving into the preview's frame, so the highlight follows real pointer moves instead.
-    const cool = () => grip.classList.remove('hot');
-    document.addEventListener('pointermove', e => {
-      const moved = !last || last[0] !== e.screenX || last[1] !== e.screenY;
-      last = [e.screenX, e.screenY];
-      if (moved) grip.classList.toggle('hot', e.target === grip);
-    }, true);
-    document.addEventListener('pointerover', e => { if (e.target.tagName === 'IFRAME') cool(); }, true);
-    document.documentElement.addEventListener('mouseleave', cool);
-    window.addEventListener('blur', cool);
-    document.addEventListener('visibilitychange', cool);
+    let width = 0;
     grip.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -812,7 +800,6 @@ tr.meta td { color: var(--dim); font-style: italic; }
       if (!grip.hasPointerCapture(e.pointerId)) return;
       grip.releasePointerCapture(e.pointerId);
       body.classList.remove('dragging');
-      grip.classList.toggle('hot', document.elementFromPoint(e.clientX, e.clientY) === grip);
       if (width) post({ type: 'tree-width', px: width });
     };
     grip.addEventListener('pointerup', done);
