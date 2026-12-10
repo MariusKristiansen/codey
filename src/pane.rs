@@ -143,6 +143,48 @@ impl App {
         *self.socket.borrow_mut() = Some(service);
     }
 
+    /// `codey open`, `show` and `watch` for a tab, from the socket or the menu.
+    pub(crate) fn tab_command(self: &Rc<Self>, tab: &Rc<Tab>, req: &Value) -> Option<Value> {
+        let json_err = |e: String| Some(json!({ "ok": false, "error": e }));
+        let tab = tab.clone();
+        match req["cmd"].as_str().unwrap_or_default() {
+            "open" => {
+                let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
+                Some(match self.files_open(&tab, &path, req["line"].as_u64(), req["end"].as_u64(), req["note"].as_str(), None) {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                })
+            }
+            cmd @ ("show" | "watch") => {
+                let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
+                let live = cmd == "watch";
+                let added = {
+                    let mut store = self.ensure_store(&tab);
+                    store.add(&path, req["title"].as_str(), live, self.limits().max_file)
+                };
+                match added {
+                    Ok(entry) => {
+                        if live {
+                            self.monitor(&tab, &entry);
+                        }
+                        self.js(&tab, &format!("codey.add({})", entry.to_js()));
+                        if !self.docked(&tab) && !tab.record.borrow().quiet {
+                            match req["present"].as_str().unwrap_or("toast") {
+                                "quiet" => {}
+                                "popup" => self.open_popup(&tab, false),
+                                _ => self.toast(&tab, &entry, req["caption"].as_str()),
+                            }
+                        }
+                        self.stage_gc();
+                        Some(json!({ "ok": true, "n": entry.n, "id": entry.id }))
+                    }
+                    Err(e) => json_err(e),
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn handle_request(self: &Rc<Self>, req: &Value, conn: &gio::SocketConnection) -> Option<Value> {
         let err = |e: String| Some(json!({ "ok": false, "error": e }));
         match req["cmd"].as_str().unwrap_or_default() {
@@ -208,39 +250,7 @@ impl App {
             return err(format!("no codey tab {uid}"));
         };
         match req["cmd"].as_str().unwrap_or_default() {
-            "open" => {
-                let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
-                Some(match self.files_open(&tab, &path, req["line"].as_u64(), req["end"].as_u64(), req["note"].as_str(), None) {
-                    Ok(()) => json!({ "ok": true }),
-                    Err(e) => json!({ "ok": false, "error": e }),
-                })
-            }
-            cmd @ ("show" | "watch") => {
-                let path = PathBuf::from(req["path"].as_str().unwrap_or_default());
-                let live = cmd == "watch";
-                let added = {
-                    let mut store = self.ensure_store(&tab);
-                    store.add(&path, req["title"].as_str(), live, self.limits().max_file)
-                };
-                match added {
-                    Ok(entry) => {
-                        if live {
-                            self.monitor(&tab, &entry);
-                        }
-                        self.js(&tab, &format!("codey.add({})", entry.to_js()));
-                        if !self.docked(&tab) && !tab.record.borrow().quiet {
-                            match req["present"].as_str().unwrap_or("toast") {
-                                "quiet" => {}
-                                "popup" => self.open_popup(&tab, false),
-                                _ => self.toast(&tab, &entry, req["caption"].as_str()),
-                            }
-                        }
-                        self.stage_gc();
-                        Some(json!({ "ok": true, "n": entry.n, "id": entry.id }))
-                    }
-                    Err(e) => err(e),
-                }
-            }
+            "open" | "show" | "watch" => self.tab_command(&tab, req),
             "ask" => {
                 let question = req["question"].as_str().unwrap_or_default();
                 let options: Vec<(String, Option<String>)> = req["options"]
@@ -473,6 +483,19 @@ impl App {
                 tab.term.feed_child(text.as_bytes());
                 Some(json!({ "ok": true, "result": "typed" }))
             }
+            "debug-text" => {
+                let window = self.win_of(&tab.page).or_else(|| self.active_win()).map(|w| w.window.clone());
+                let field = window.and_then(|w| gtk::prelude::RootExt::focus(&w)).and_then(|f| f.downcast::<gtk::Text>().ok());
+                Some(match field {
+                    Some(field) => {
+                        let mut at = gtk::prelude::EditableExt::position(&field);
+                        gtk::prelude::EditableExt::insert_text(&field, req["text"].as_str().unwrap_or_default(), &mut at);
+                        gtk::prelude::EditableExt::set_position(&field, at);
+                        json!({ "ok": true, "result": "inserted" })
+                    }
+                    None => json!({ "ok": false, "error": "no text field has focus" }),
+                })
+            }
             "debug-screen" => {
                 let text = tab
                     .term
@@ -516,7 +539,8 @@ impl App {
                 let window = self.win_of(&tab.page).or_else(|| self.active_win()).map(|w| w.window.clone());
                 let ok = window.as_ref().is_some_and(|w| gio::prelude::ActionGroupExt::has_action(w, &name));
                 if let (true, Some(w)) = (ok, window) {
-                    gio::prelude::ActionGroupExt::activate_action(&w, &name, None);
+                    let target = req["target"].as_str().map(|t| t.to_variant());
+                    gio::prelude::ActionGroupExt::activate_action(&w, &name, target.as_ref());
                 }
                 Some(
                     json!({ "ok": ok, "result": if ok { "activated" } else { "no such action" }, "error": "no such action" }),
@@ -531,10 +555,10 @@ impl App {
 
     pub(crate) fn limits(&self) -> stage::Limits {
         stage::Limits {
-            max_total: stage::gb(self.config.stage_max_gb),
-            keep_per_tab: self.config.stage_keep_per_tab,
-            orphan_secs: self.config.stage_orphan_days * 86_400,
-            max_file: stage::gb(self.config.stage_max_file_gb),
+            max_total: stage::gb(self.config.borrow().stage_max_gb),
+            keep_per_tab: self.config.borrow().stage_keep_per_tab,
+            orphan_secs: self.config.borrow().stage_orphan_days * 86_400,
+            max_file: stage::gb(self.config.borrow().stage_max_file_gb),
         }
     }
 
@@ -542,7 +566,7 @@ impl App {
         format!(
             "Stage history: {} of {}",
             stage::human(self.stage_total.get()),
-            stage::human(stage::gb(self.config.stage_max_gb))
+            stage::human(stage::gb(self.config.borrow().stage_max_gb))
         )
     }
 

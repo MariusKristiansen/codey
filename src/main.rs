@@ -1,4 +1,6 @@
+mod appmenu;
 mod claude;
+mod command;
 mod codelink;
 mod cursor;
 mod demo;
@@ -18,6 +20,7 @@ mod narrate;
 mod pane;
 mod record;
 mod search;
+mod settings;
 mod shell;
 mod stage;
 mod state;
@@ -101,7 +104,7 @@ struct App {
     gapp: adw::Application,
     windows: RefCell<Vec<Rc<Win>>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
-    config: Config,
+    config: RefCell<Config>,
     quitting: Cell<bool>,
     shutting_down: Cell<bool>,
     restoring: Cell<bool>,
@@ -331,10 +334,10 @@ impl App {
 
     fn style_term(&self, term: &vte::Terminal) {
         term.set_font(Some(&gtk::pango::FontDescription::from_string(
-            &self.config.font,
+            &self.config.borrow().font,
         )));
         term.set_font_scale(self.font_scale.get());
-        term.set_scrollback_lines(self.config.scrollback_lines);
+        term.set_scrollback_lines(self.config.borrow().scrollback_lines);
         term.set_scroll_on_keystroke(true);
         term.set_scroll_on_output(false);
         term.set_mouse_autohide(true);
@@ -864,7 +867,7 @@ impl App {
                 let info = claude::transcript(session_id);
                 let mut record = TabRecord::new(
                     info.as_ref().and_then(|i| i.cwd.clone()).unwrap_or_else(state::home_dir),
-                    self.config.claude_args.clone(),
+                    self.config.borrow().claude_args.clone(),
                 );
                 record.session_id = Some(session_id.to_string());
                 record.name = info.and_then(|i| i.title);
@@ -877,7 +880,7 @@ impl App {
     }
 
     fn new_session(self: &Rc<Self>, cwd: String) {
-        self.open_tab(TabRecord::new(cwd, self.config.claude_args.clone()), true);
+        self.open_tab(TabRecord::new(cwd, self.config.borrow().claude_args.clone()), true);
         self.present();
     }
 
@@ -921,6 +924,13 @@ impl App {
                 w.close();
             }
         });
+    }
+
+    fn apply_config(&self, config: Config) {
+        *self.config.borrow_mut() = config;
+        for t in self.tabs.borrow().iter() {
+            self.style_term(&t.term);
+        }
     }
 
     fn zoom(&self, scale: f64) {
@@ -981,7 +991,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         gapp: gapp.clone(),
         windows: RefCell::new(Vec::new()),
         tabs: RefCell::new(Vec::new()),
-        config: state::load_config(),
+        config: RefCell::new(state::load_config()),
         quitting: Cell::new(false),
         shutting_down: Cell::new(false),
         restoring: Cell::new(true),
@@ -1006,21 +1016,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         menu::install_css(&display);
         install_icons(&display);
     }
-    gapp.set_accels_for_action("win.tab-list", &["<Ctrl><Shift>a"]);
-    gapp.set_accels_for_action("win.sessions-menu", &["<Ctrl><Shift>f"]);
-    gapp.set_accels_for_action("win.new-tab", &["<Ctrl><Shift>t"]);
-    gapp.set_accels_for_action("win.new-tab-in", &["<Ctrl><Shift>o"]);
-    gapp.set_accels_for_action("win.close-tab", &["<Ctrl><Shift>w"]);
-    gapp.set_accels_for_action("win.restart-tab", &["<Ctrl><Shift>r"]);
-    gapp.set_accels_for_action("win.copy", &["<Ctrl><Shift>c"]);
-    gapp.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
-    gapp.set_accels_for_action("win.toggle-stage", &["<Ctrl><Shift>p"]);
-    gapp.set_accels_for_action("win.toggle-diff", &["<Ctrl><Shift>d"]);
-    gapp.set_accels_for_action("win.toggle-files", &["<Ctrl><Shift>e"]);
-    gapp.set_accels_for_action("win.toggle-terminal", &["<Ctrl>grave"]);
-    gapp.set_accels_for_action("win.zoom-in", &["<Ctrl>plus", "<Ctrl>equal"]);
-    gapp.set_accels_for_action("win.zoom-out", &["<Ctrl>minus"]);
-    gapp.set_accels_for_action("win.zoom-reset", &["<Ctrl>0"]);
+    appmenu::set_accels(gapp);
     app.start_socket();
     app.register_file_scheme();
     watch_for_shutdown(&app);
@@ -1051,7 +1047,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         let win = app.wins()[0].clone();
         app.open_tab_in(
             &win,
-            TabRecord::new(state::home_dir(), app.config.claude_args.clone()),
+            TabRecord::new(state::home_dir(), app.config.borrow().claude_args.clone()),
             true,
         );
     }
@@ -1154,6 +1150,10 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     side_end.append(&tab_list);
     quiet_button.set_valign(gtk::Align::Center);
     side_end.append(&quiet_button);
+    let main_menu = app.menu_button();
+    main_menu.set_valign(gtk::Align::Center);
+    main_menu.set_has_frame(false);
+    side_end.append(&main_menu);
     let controls = gtk::WindowControls::new(gtk::PackType::End);
     controls.set_margin_start(6);
     side_end.append(&controls);
@@ -1243,7 +1243,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
 
     add_action(app, &window, "new-tab", |app| {
-        let record = TabRecord::new(app.current_cwd(), app.config.claude_args.clone());
+        let record = TabRecord::new(app.current_cwd(), app.config.borrow().claude_args.clone());
         app.open_tab(record, true);
     });
     add_action(app, &window, "new-tab-in", |app| {
@@ -1306,6 +1306,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     add_action(app, &window, "zoom-in", |app| app.zoom(app.font_scale.get() + 0.1));
     add_action(app, &window, "zoom-out", |app| app.zoom(app.font_scale.get() - 0.1));
     add_action(app, &window, "zoom-reset", |app| app.zoom(1.0));
+    app.add_menu_actions(&window, &main_menu);
 
     let weak = Rc::downgrade(app);
     view.connect_close_page(move |view, page| {

@@ -89,7 +89,7 @@ pub struct SavedWindow {
     pub selected: usize,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
     pub font: String,
@@ -126,7 +126,7 @@ fn state_path() -> PathBuf {
     base.join("codey/tabs.json")
 }
 
-fn config_path() -> PathBuf {
+pub fn config_path() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| home().join(".config"));
@@ -138,6 +138,28 @@ pub fn load_config() -> Config {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// Writes `config`, keeping keys in the file that `Config` doesn't know.
+pub fn save_config(config: &Config) {
+    let path = config_path();
+    let mut doc: serde_json::Value = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let (Some(doc), Ok(serde_json::Value::Object(ours))) = (doc.as_object_mut(), serde_json::to_value(config)) {
+        doc.extend(ours);
+    }
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(text) = serde_json::to_string_pretty(&doc)
+        && fs::write(&tmp, text + "\n").is_ok()
+    {
+        let _ = fs::rename(&tmp, &path);
+    }
 }
 
 pub fn load() -> Saved {
@@ -165,9 +187,13 @@ pub fn save(saved: &Saved) {
     }
 }
 
+pub fn history_dir() -> PathBuf {
+    state_path().with_file_name("history")
+}
+
 pub fn save_with_history(previous: &Saved, next: &Saved) {
     if next.tabs.len() < previous.tabs.len() {
-        let dir = state_path().with_file_name("history");
+        let dir = history_dir();
         let _ = fs::create_dir_all(&dir);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

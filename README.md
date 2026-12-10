@@ -84,6 +84,7 @@ Start **codey** from the app grid, or run `codey` in a terminal. The first tab s
 - **Let Claude use the stage:** sessions started in codey get codey's tools and are told about them, so just ask, for example *"sketch three options and let me pick"* or *"show me a screenshot"*. You can also put files there yourself: `codey show picture.png` from the terminal panel.
 - **Point at things:** on a stage image, press **Mark**, drag a box and type a note; on a code card or link in Claude's reply, click to open the file on those lines.
 - **Drag tabs** out of the tab bar into a window of their own, and between windows.
+- **The main menu** (☰ at the top right, or F10) has the rest: Claude Code's commands and your own commands and skills for the current session, codey's commands, closed tabs to reopen, the panels and zoom, settings, the keyboard shortcuts, a codey check, restarting codey and About. See [the main menu](#the-main-menu).
 
 Everything else is in the [reference](#reference) below. If something seems off, run `codey doctor`: it checks the Claude Code internals codey relies on and says what doesn't match.
 
@@ -106,10 +107,13 @@ Everything else is in the [reference](#reference) below. If something seems off,
 | Shift+Enter | Newline in the Claude prompt |
 | Ctrl+PgUp/PgDn, Alt+1..9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
+| F10 | Main menu |
+| Ctrl+, | Settings |
+| Ctrl+? | Keyboard shortcuts (the list in the app is made from the same table as the keys themselves) |
 
 ## Settings
 
-Optional, in `~/.config/codey/config.json`:
+**Settings** in the main menu (Ctrl+,) edits them; font and scrollback apply to open tabs straight away. They are kept in `~/.config/codey/config.json`, which you can also edit by hand (codey keeps keys it doesn't know):
 
 ```json
 {
@@ -189,6 +193,24 @@ Search runs on an index in `~/.cache/codey/search` (private: 0700/0600): the con
 
 `codey restart [note]`, run from inside a codey tab (Claude can do it after building and installing codey), waits until every other tab's Claude is idle (a banner across the window names the busy tabs and has a Cancel button; `codey restart cancel` also drops it), then saves the tabs, closes them, and replaces the running codey with the installed binary. All tabs come back and resume their sessions; the tab that asked is resumed with a note as its initial prompt (`claude --resume <id> "<note>"`, default: "[codey] codey restarted on the new build; carry on where you left off."), so the session continues by itself. Claude runs it only after any startup dialog (like the folder-trust prompt in your home folder) is answered.
 
+## The main menu
+
+The ☰ button at the top right (F10). It is rebuilt every time it opens, so commands, skills and closed tabs are current.
+
+- **Session commands** type a command into the current tab's Claude prompt and send it: compact, clear, rewind, change model, rename, context usage, usage and limits, then your own commands and skills. Those come from `~/.claude/commands` and `~/.claude/skills`, the project's `.claude/commands` and `.claude/skills`, synced skills, and enabled plugins (a submenu per source).
+- **codey commands** are `codey open`, `show`, `watch` and `demo` without the terminal, plus New session in folder.
+- **Reopen closed tab** lists tabs from the saved history (`~/.local/state/codey/history/`) whose sessions aren't open, most recently closed first, and opens one with its name, folder, stage and panels.
+- **Check codey** runs `codey doctor`'s checks and shows the report; **Restart codey** restarts onto the installed build (as soon as busy tabs are idle, like `codey restart`).
+
+**Arguments.** A command that takes arguments asks for them in a form first, and helps fill it in:
+
+- **Files:** completion from the tab's folder (git's file list in a repository) and from files used before, as you type; Choose… opens a file picker. The run button waits until the path names a real file.
+- **Line ranges:** bounded by the chosen file's length.
+- **Choices** (the model, how to present on the stage) are lists.
+- **Text:** completion from earlier values for the same command (kept in `~/.local/state/codey/arguments.json`) and from the alternatives an `argument-hint` lists, like `[scope: all | rest | graphql]`. Rename starts with the tab's name.
+
+The line at the bottom of the form is the command it will run. Commands without arguments run straight away.
+
 ## The stage
 
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.
@@ -250,7 +272,7 @@ A normal interactive shell (`$SHELL`) for the tab, started in the tab's folder t
 
 # Development
 
-`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
+`cargo build --release` builds, `cargo test` runs the tests. `CODEY_APP_ID=io.github.codey.dev XDG_STATE_HOME=/tmp/x codey` runs a separate instance (own app id, own socket, own state) next to your real one, so codey can be tested from inside codey. To see its UI without a screen: `gtk4-broadwayd :7 &` and start it with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7`, open menus with `codey debug action sessions-menu` / `tab-list` / `main-menu` (`codey debug action session-cmd 3` passes a string target), type into the focused field of a form with `codey debug text`, and screenshot `http://127.0.0.1:8087/` with headless Chrome.
 
 Working on the GNOME extension: `gnome-extension/tools/deploy.sh` hot-reloads changes to its `src/` without a logout. Changes to `extension.js` or `metadata.json` still need a login. Test in a nested shell with `dbus-run-session -- gnome-shell --devkit --wayland`.
 
