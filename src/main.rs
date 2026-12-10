@@ -26,6 +26,7 @@ mod settings;
 mod shell;
 mod stage;
 mod state;
+mod work;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -134,6 +135,7 @@ struct App {
     badges_running: Cell<bool>,
     badge_timer: RefCell<Option<glib::SourceId>>,
     /// (repository, branch, plug-in) -> (when to ask again, badge).
+    work_cache: RefCell<work::WorkCache>,
     badge_cache: RefCell<HashMap<(String, String, String), (std::time::Instant, Option<(String, String)>)>>,
 }
 
@@ -1044,6 +1046,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         badges_running: Cell::new(false),
         badge_timer: RefCell::new(None),
         badge_cache: RefCell::new(HashMap::new()),
+        work_cache: RefCell::new(HashMap::new()),
     });
     if let Some(display) = gdk::Display::default() {
         menu::install_css(&display);

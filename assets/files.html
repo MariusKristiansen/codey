@@ -93,6 +93,35 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, "Cant
 .img img { max-width: 100%; max-height: calc(100vh - 140px); }
 iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 .empty { color: var(--dim); padding: 24px; text-align: center; }
+:root { --warn: #e5c07b; --purple: #b294bb; }
+@media (prefers-color-scheme: light) { :root { --warn: #9a6a00; --purple: #7a4f8a; } }
+.work { display: flex; flex-wrap: wrap; gap: 5px; padding: 3px 8px 5px 26px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); font: 12px/1.5 system-ui, sans-serif; }
+.wchip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; background: var(--bg); cursor: pointer; white-space: nowrap; }
+.wchip:hover { border-color: var(--dim); } .wchip.on { border-color: var(--accent); }
+.wkey { font: 600 11.5px ui-monospace, monospace; }
+.wpill { font-size: 10.5px; font-weight: 700; border-radius: 99px; padding: 0 7px; color: var(--dim); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.t-good { color: var(--add); } .t-bad { color: var(--del); } .t-warn { color: var(--warn); } .t-accent { color: var(--purple); } .t-neutral { color: var(--dim); }
+.wpill.t-good { background: color-mix(in srgb, var(--add) 16%, transparent); } .wpill.t-bad { background: color-mix(in srgb, var(--del) 16%, transparent); }
+.wpill.t-warn { background: color-mix(in srgb, var(--warn) 16%, transparent); } .wpill.t-accent { background: color-mix(in srgb, var(--purple) 18%, transparent); }
+.wsum { margin: 0 8px 6px 26px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: 12px/1.6 system-ui, sans-serif; background: var(--bg); white-space: normal; }
+.wsum div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wlink { color: var(--mod); cursor: pointer; } .wlink:hover { text-decoration: underline; }
+.wbody { padding: 12px 16px; font: 13px/1.45 system-ui, sans-serif; }
+.wcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; background: color-mix(in srgb, var(--fg) 2%, var(--bg)); }
+.wcard h3 { margin: 2px 0 6px; font-size: 14.5px; }
+.wkind { font-size: 11.5px; color: var(--dim); display: flex; gap: 8px; align-items: center; } .wkind .sp { flex: 1; }
+.wfacts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; margin: 0; } .wfacts dt { color: var(--dim); } .wfacts dd { margin: 0; }
+.wsec { font-size: 11px; color: var(--dim); margin: 10px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+.wcheck { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 2px 0; } .wcheck .sp { flex: 1; }
+.wlog { margin: 2px 0 6px 18px; padding: 5px 8px; border-left: 3px solid var(--del); background: color-mix(in srgb, var(--del) 8%, transparent); font: 11.5px/1.5 ui-monospace, monospace; }
+.wlog div { white-space: pre-wrap; word-break: break-word; }
+.wcomment { border-left: 3px solid var(--accent); padding: 3px 10px; margin: 6px 0; font-size: 12.5px; }
+.wcomment .where { font: 11.5px ui-monospace, monospace; } .wcomment .who { color: var(--dim); font-size: 11.5px; display: flex; gap: 8px; align-items: center; }
+.wcomment .text { white-space: pre-wrap; word-break: break-word; }
+.wacts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.wbtn { font: 11.5px system-ui, sans-serif; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; cursor: pointer; white-space: nowrap; flex: 0 0 auto; }
+.wbtn:hover { background: var(--sel); }
+.wref { font: 600 11.5px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 99px; padding: 0 7px; cursor: pointer; margin-right: 4px; } .wref:hover { border-color: var(--dim); }
 table { border-collapse: collapse; width: 100%; font: 12.5px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; }
 td { padding: 0 8px; vertical-align: top; }
 td.ln { width: 1%; color: var(--dim); text-align: right; user-select: none; white-space: nowrap; opacity: .75; padding: 0 6px; }
@@ -137,6 +166,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   let roots = null, treeError = null, root = null, open = new Set(), current = null, rendered = true, preview = null;
   let frame = null, pending = null, line = null, end = null, note = null, anchor = null, scope = 'all', vmode = 'file', commitsOpen = new Set(), shown = null;
   let diffs = new Map(), diffError = null, seenRoots = new Set();
+  let work = new Map(), workOpen = new Set(), workShown = null;
 
   const rootOf = r => roots?.find(x => x.root === r) || null;
   const changesOf = r => { const d = diffs.get(r); return d && !d.error ? d : null; };
@@ -309,6 +339,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
     else if (r.tree?.changed || c?.files.length) row.append(el('span', 'st dot', '●'));
     row.addEventListener('click', () => { isOpen ? open.delete(r.root) : open.add(r.root); renderTree(); });
     out.append(row);
+    workLine(r.root, out);
     return isOpen;
   }
 
@@ -485,6 +516,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   }
 
   function select(r, path, mode) {
+    workShown = null;
     root = r;
     current = path;
     line = null;
@@ -502,6 +534,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
 
   function reveal(r) {
     pending = null;
+    if (r.path) workShown = null;
     $('filter').value = '';
     if (!r.path) { open.add(r.root); renderTree(); return; }
     if (r.dir) { setScope('all'); open.add(r.root); for (const p of r.path.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))) open.add(dirKey(r.root, p)); renderTree(); return; }
@@ -525,7 +558,155 @@ tr.meta td { color: var(--dim); font-style: italic; }
   function size(n) { return n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
 
 
+  const tone = t => `t-${['good', 'bad', 'warn', 'accent'].includes(t) ? t : 'neutral'}`;
+  const pill = s => el('span', `wpill ${tone(s?.tone)}`, s?.label || '');
+  const button = (text, fn) => { const b = el('button', 'wbtn', text); b.addEventListener('click', e => { e.stopPropagation(); fn(e); }); return b; };
+  const toPrompt = text => button('Add to prompt', () => post({ type: 'work-prompt', text }));
+  const openAt = (r, path, line, note) => post({ type: 'work-open', root: r, path, line, note });
+
+  function showWork(r) {
+    const same = workShown === r;
+    workShown = same ? null : r;
+    if (same) workOpen.delete(r); else workOpen.add(r);
+    if (!same) { current = null; post({ type: 'work-detail', root: r }); }
+    renderTree();
+    showView();
+  }
+
+  function workLine(r, out) {
+    const w = work.get(r);
+    if (!w || !w.cards.length || terms().length) return;
+    const line = el('div', 'work');
+    for (const c of w.cards) {
+      const chip = el('span', `wchip${workShown === r ? ' on' : ''}`);
+      chip.title = `${c.kind} ${c.id}: ${c.title}`;
+      chip.append(el('span', 'wkey', c.short || c.id), pill(c.state));
+      for (const p of c.chip || []) chip.append(el('span', tone(p.tone), p.text));
+      chip.addEventListener('click', e => { e.stopPropagation(); showWork(r); });
+      line.append(chip);
+    }
+    out.append(line);
+    if (!workOpen.has(r)) return;
+    const box = el('div', 'wsum');
+    for (const c of w.cards) {
+      const checks = c.checks || [];
+      for (const k of checks.filter(k => k.tone !== 'good')) {
+        const d = el('div');
+        d.append(el('span', tone(k.tone), k.tone === 'bad' ? '✗ ' : '● '), document.createTextNode(k.name), el('span', 't-neutral', ` · ${k.detail}`));
+        box.append(d);
+      }
+      const good = checks.filter(k => k.tone === 'good').length;
+      if (good) { const d = el('div'); d.append(el('span', 't-good', '✓ '), document.createTextNode(`${good} ${checks.length > good ? 'other ' : ''}check${good === 1 ? '' : 's'} passed`)); box.append(d); }
+      for (const m of c.comments || []) {
+        const d = el('div');
+        const a = el('span', 'wlink', `💬 ${m.path.split('/').pop()}:${m.line}`);
+        a.title = m.body;
+        a.addEventListener('click', e => { e.stopPropagation(); openAt(r, m.path, m.line, `${m.author}: ${m.body}`); });
+        d.append(a, el('span', 't-neutral', ` ${m.body.split('\n')[0]}`));
+        box.append(d);
+      }
+    }
+    if (box.childElementCount) out.append(box);
+  }
+
+  function renderWork() {
+    const r = workShown, w = work.get(r);
+    const view = $('view');
+    const old = view.querySelector('.wbody');
+    const scroll = old && shown === `work\0${r}` ? old.scrollTop : 0;
+    shown = `work\0${r}`;
+    const head = el('div', 'vhead');
+    const name = el('span', 'p');
+    name.append(el('span', '', (w?.cards || []).map(c => c.short || c.id).join(' · ') || rootOf(r)?.name || r));
+    head.append(name, el('small', '', w?.branch || ''));
+    const again = el('button', '', '↻');
+    again.title = 'Ask again';
+    again.addEventListener('click', () => post({ type: 'work-refresh', root: r }));
+    head.append(again);
+    const body = el('div', 'vbody wbody');
+    view.replaceChildren(head, body);
+    if (!w || !w.cards.length) { body.append(el('div', 'empty', 'No pull request or issue for this branch.')); return; }
+    for (const c of w.cards) body.append(workCard(r, c));
+    body.scrollTop = scroll;
+  }
+
+  function workCard(r, c) {
+    const card = el('div', 'wcard');
+    const kind = el('div', 'wkind');
+    kind.append(el('span', '', `${c.kind} · ${c.id}`), el('span', 'sp'), pill(c.state));
+    card.append(kind, el('h3', '', c.title));
+    const dl = el('dl', 'wfacts');
+    for (const [k, v] of c.facts || []) if (v) dl.append(el('dt', '', k), el('dd', '', v));
+    card.append(dl);
+    if ((c.refs || []).length) {
+      card.append(el('div', 'wsec', 'Mentions'));
+      const row = el('div');
+      for (const ref of c.refs) {
+        const b = el('span', 'wref', ref);
+        b.addEventListener('click', e => post({ type: 'work-ref', text: ref, x: e.clientX, y: e.clientY }));
+        row.append(b);
+      }
+      card.append(row);
+    }
+    const checks = c.checks || [];
+    if (checks.length) {
+      card.append(el('div', 'wsec', 'Checks'));
+      for (const k of checks.filter(k => k.tone !== 'good')) {
+        const row = el('div', 'wcheck');
+        row.append(el('span', tone(k.tone), k.tone === 'bad' ? '✗' : '●'), el('b', '', k.name), el('span', 't-neutral', k.detail), el('span', 'sp'));
+        if (k.url) row.append(button('Open', () => post({ type: 'work-link', url: k.url })));
+        if (k.note) row.append(toPrompt(k.note));
+        card.append(row);
+        if (k.tone !== 'bad') continue;
+        const log = el('div', 'wlog');
+        if (!k.lines) log.append(el('div', 't-neutral', 'Loading the errors…'));
+        else if (!k.lines.length) log.append(el('div', 't-neutral', 'No error lines found; open the check for its log.'));
+        for (const l of k.lines || []) {
+          const d = el('div');
+          if (l.path) {
+            const a = el('span', 'wlink', `${l.path.split('/').pop()}:${l.line}`);
+            a.title = l.path;
+            a.addEventListener('click', () => openAt(r, l.path, l.line, l.text));
+            d.append(a, document.createTextNode(` ${l.text}`));
+          } else d.textContent = l.text;
+          log.append(d);
+        }
+        card.append(log);
+      }
+      const good = checks.filter(k => k.tone === 'good');
+      if (good.length) {
+        const det = el('details');
+        const sum = el('summary', 'wcheck');
+        sum.append(el('span', 't-good', '✓'), document.createTextNode(`${good.length} ${checks.length > good.length ? 'other ' : ''}check${good.length === 1 ? '' : 's'} passed`));
+        det.append(sum);
+        for (const k of good) det.append(el('div', 't-neutral', `   ${k.name}`));
+        card.append(det);
+      }
+    }
+    if ((c.comments || []).length) {
+      card.append(el('div', 'wsec', 'Review comments'));
+      for (const m of c.comments) {
+        const box = el('div', 'wcomment');
+        const where = el('div', 'where wlink', `${m.path}:${m.line}`);
+        where.addEventListener('click', () => openAt(r, m.path, m.line, `${m.author}: ${m.body}`));
+        const who = el('div', 'who');
+        who.append(el('span', '', `${m.author} · ${m.when}`));
+        if (m.note) who.append(toPrompt(m.note));
+        box.append(where, el('div', 'text', m.body), who);
+        card.append(box);
+      }
+    }
+    const acts = el('div', 'wacts');
+    for (const l of c.links || []) acts.append(button(l.label, () => post({ type: 'work-link', url: l.url })));
+    if (c.note) acts.append(toPrompt(c.note));
+    const notes = [...checks.filter(k => k.note).map(k => k.note), ...(c.comments || []).map(m => m.note).filter(Boolean)];
+    if (notes.length > 1) acts.append(button('Add all to prompt', () => post({ type: 'work-prompt', text: [c.note, ...notes].filter(Boolean).join('\n') })));
+    card.append(acts);
+    return card;
+  }
+
   function showView(fresh) {
+    if (workShown) { renderWork(); return; }
     if (!current) { $('view').replaceChildren(el('div', 'empty', 'Pick a file to preview it.')); shown = null; return; }
     const f = changed(current);
     if (vmode === 'diff' && f) { render(); return; }
@@ -770,6 +951,11 @@ tr.meta td { color: var(--dim); font-style: italic; }
       anchor = a || null;
       if (frame && preview) frame.dataset.src = pageSrc(preview);
       visit();
+    },
+    work(d) {
+      work = new Map(Object.entries(d.roots || {}));
+      renderTree();
+      if (workShown) renderWork();
     },
     treeWidth(px) {
       const b = document.querySelector('.body');

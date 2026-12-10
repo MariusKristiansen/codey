@@ -119,6 +119,16 @@ def badge(repo, patterns):
     return {}
 
 
+def work(repo, patterns):
+    key = badge(repo, patterns).get("ref")
+    if not key:
+        return {"cards": []}
+    cards = lookup(key)["cards"]
+    for c in cards:
+        c["short"] = key
+    return {"cards": cards, "refresh": 300}
+
+
 def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
@@ -130,6 +140,8 @@ def main():
         out = {"items": []}
     elif kind == "badge":
         out = badge(req.get("repo", {}), req.get("patterns") or [key_pattern(project_keys())])
+    elif kind == "work":
+        out = work(req.get("repo", {}), req.get("patterns") or [key_pattern(project_keys())])
     else:
         out = {"error": f"unknown request {kind}"}
     json.dump(out, sys.stdout)

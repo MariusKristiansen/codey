@@ -242,6 +242,15 @@ One panel (folder on the panel strip) for the files of the repositories the tab 
 - **Which repositories:** the tab's folder, if it's in one, plus every repository Claude edits a file in or changes with a command. codey learns edits from a `PostToolUse` hook on the edit tools (Edit, Write, MultiEdit, NotebookEdit), and for tabs that predate it reads them from the session's transcript once. For Bash, a `PreToolUse` hook notes the state (HEAD, status, changed files' sizes and times) of every repository the command names that the tab doesn't list yet: its working folder, `cd` and `git -C` targets, and absolute or `~` paths. After the command (`PostToolUse` or `PostToolUseFailure`), the ones whose state changed join the list, so `sed -i` or `git switch -c` in another repository adds it and a `git log` there doesn't. The list is kept in the tab record, most recently edited first; each one is a top node in the tree. A command that changes a repository only through a relative path from a folder it doesn't name isn't seen.
 - A tab whose folder isn't in a repository lists its folder. Outside a repository the panel walks the folder, skipping hidden folders, `node_modules`, `target`, `bin`, `obj`, and stops at 20,000 files.
 
+**Pull requests and issues:** under each repository's name, a line shows what the [plug-ins](#plug-ins) know about its branch: its Jira issue with its status, and its pull request with its state, ✗/●/✓ counts of failed, running and passed checks, and the number of unresolved review comments. Clicking it opens a short summary under it in the tree (the failed and running checks, and the review comments, each opening its file at its line with the comment as a bubble) and the details in the preview pane:
+
+- **The issue and the PR** as cards, with their facts, mentioned references (click for their card), and Open in GitHub or Jira.
+- **Checks:** failed ones with their errors (GitHub's check annotations, each a link to its file and line, or else the error lines of the job's log), running ones, and the passed ones folded.
+- **Review comments** that aren't resolved, each with its file and line as a link.
+- **Add to prompt** on the issue, the PR, each failed check (with its errors) and each comment, and **Add all to prompt** for the lot.
+
+The line follows the tab badges' schedule while the panel is open; errors are fetched only when the details are opened, and ↻ in the details asks again. Clicking the line again closes the summary and the details.
+
 **The list** has two views, switched above it:
 
 - **All** (Ctrl+Shift+E): the tree of what git lists (tracked and untracked files, not ignored ones). Files the branch changes are marked **A** new, **M** modified, **R** renamed, and folders holding changes get a dot. The markers mean the same set as Changes: on a branch they include committed changes, not just `git status`.
@@ -302,8 +311,9 @@ codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is
 | `lookup` | `ref`, `context` | `{"cards": [card, …]}`, more than one when a reference is ambiguous |
 | `related` | `ref` (another plug-in's card id), `context` | `{"items": [{"ref", "label", "state"}, …]}` |
 | `badge` | `repo`, `patterns` (its own) | `{"text", "ref", "refresh": seconds}`, or `{}` for none |
+| `work` | `repo`, `patterns`, `detail` | `{"cards": [card, …], "refresh": seconds}`: what the branch is about, for the files panel. `detail` is true when the user opened the details, so slow parts (check errors) can be left out otherwise |
 
-`context` is `{"repos": [repo, …]}` for the tab, and a `repo` is `{"root", "branch", "remotes": {"origin": url, …}}`. A card is `{"kind", "id", "title", "state": {"label", "tone"}, "facts": [[label, value], …], "links": [{"label", "url"}], "refs": [reference, …], "branches": [branch, …], "note"}`. `tone` is `good`, `bad`, `warn`, `accent` or `neutral`. `branches` are the branch names, or parts of them, that mean someone is working on it. `note` is the line **Add to prompt** pastes. codey also scans `title` and `branches` with every plug-in's patterns for the Mentions row, so plug-ins needn't know about each other.
+`context` is `{"repos": [repo, …]}` for the tab, and a `repo` is `{"root", "branch", "remotes": {"origin": url, …}}`. A card is `{"kind", "id", "title", "state": {"label", "tone"}, "facts": [[label, value], …], "links": [{"label", "url"}], "refs": [reference, …], "branches": [branch, …], "note"}`. `tone` is `good`, `bad`, `warn`, `accent` or `neutral`. `branches` are the branch names, or parts of them, that mean someone is working on it. `note` is the line **Add to prompt** pastes. Cards from `work` can also have `short` (the chip's text, like `#1045`), `chip` (`[{"text", "tone"}]`, shown after the state), `checks` (`[{"name", "tone", "detail", "url", "note", "lines": [{"text", "path", "line"}]}]`) and `comments` (`[{"path", "line", "body", "author", "when", "note"}]`), paths relative to the repository. codey also scans `title` and `branches` with every plug-in's patterns for the Mentions row, so plug-ins needn't know about each other.
 
 ## The terminal panel
 

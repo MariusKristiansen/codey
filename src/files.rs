@@ -31,6 +31,8 @@ pub struct FilesState {
     changes: Cell<bool>,
     running: Cell<bool>,
     again: Cell<bool>,
+    pub work_running: Cell<bool>,
+    pub work_again: Cell<bool>,
 }
 
 pub fn install_page() -> String {
@@ -418,7 +420,7 @@ impl App {
 
     fn on_files_message(self: &Rc<Self>, tab: &Rc<Tab>, msg: &Value) {
         let kind = msg["type"].as_str().unwrap_or_default();
-        if self.panel_chrome(tab, Panel::Files, kind) {
+        if self.panel_chrome(tab, Panel::Files, kind) || self.on_work_message(tab, kind, msg) {
             return;
         }
         match kind {
@@ -438,6 +440,7 @@ impl App {
             "refresh" => {
                 self.files_refresh(tab);
                 self.diff_reset(tab, true);
+                self.files_work(tab, true, None);
             }
             "scope" => tab.files.changes.set(msg["changes"].as_bool().unwrap_or_default()),
             "tree-width" => {
@@ -508,6 +511,7 @@ impl App {
                 if changed {
                     app.diff_reset(&tab, false);
                 }
+                app.files_work(&tab, false, None);
             }
             if tab.files.again.replace(false) {
                 app.files_refresh(&tab);

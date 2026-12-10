@@ -208,6 +208,115 @@ def badge(repo):
     return {"text": text, "ref": f"{github}#{d['number']}", "busy": busy, "refresh": 30 if busy else 120}
 
 
+THREADS = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
+reviewThreads(first:100){nodes{isResolved path line originalLine comments(first:1){nodes{body author{login} createdAt}}}}}}}"""
+JOB = re.compile(r"/job/(\d+)")
+
+
+def check_list(rollup):
+    out = []
+    for c in rollup or []:
+        name = c.get("name") or c.get("context") or "check"
+        state = (c.get("conclusion") or c.get("state") or "").upper()
+        status = (c.get("status") or "").upper()
+        if c.get("__typename") == "CheckRun" and status != "COMPLETED" or state in ("PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS"):
+            tone, detail = "warn", "running"
+        elif state in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            tone, detail = "good", state.lower()
+        else:
+            tone, detail = "bad", state.lower().replace("_", " ")
+        url = c.get("detailsUrl") or c.get("targetUrl") or ""
+        out.append({"name": name, "tone": tone, "detail": detail, "url": url})
+    order = {"bad": 0, "warn": 1, "good": 2}
+    return sorted(out, key=lambda c: order[c["tone"]])
+
+
+def failure_lines(repo, check):
+    """A failed check's errors: annotations with file and line, else the log's error lines."""
+    m = JOB.search(check.get("url", ""))
+    if not m:
+        return []
+    lines, seen = [], set()
+    try:
+        for a in gh("api", f"repos/{repo}/check-runs/{m.group(1)}/annotations") or []:
+            if a.get("annotation_level") != "failure":
+                continue
+            msg = a.get("message", "").strip().splitlines()[0] if a.get("message") else ""
+            key = (a.get("path"), msg)
+            if key in seen:
+                continue
+            seen.add(key)
+            lines.append({"text": msg, "path": a.get("path") if a.get("path") and not a["path"].startswith(".github") else None, "line": a.get("start_line")})
+            if len(lines) >= 8:
+                break
+    except Exception:
+        pass
+    if lines:
+        return lines
+    try:
+        out = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{m.group(1)}/logs"], capture_output=True, text=True, timeout=20).stdout
+    except Exception:
+        return []
+    raw = [re.sub(r"^\S+Z ", "", l) for l in out.splitlines() if l.strip()]
+    errors = [l.replace("##[error]", "") for l in raw if "##[error]" in l]
+    return [{"text": l} for l in (errors or raw)[-12:]]
+
+
+def work(repo, detail):
+    github = github_of(repo)
+    if not github or not repo.get("branch"):
+        return {"cards": []}
+    try:
+        d = gh("pr", "view", repo["branch"], "--repo", github, "--json", PR_FIELDS)
+    except Exception:
+        return {"cards": [], "refresh": 300}
+    card = pr_card(github, d)
+    rollup = d.get("statusCheckRollup")
+    _text, _tone, busy = checks(rollup)
+    card["short"] = f"#{d['number']}"
+    listed = check_list(rollup)
+    failed = [c for c in listed if c["tone"] == "bad"]
+    passed = [c for c in listed if c["tone"] == "good"]
+    running = [c for c in listed if c["tone"] == "warn"]
+    for c in failed:
+        c["note"] = f"Check \"{c['name']}\" failed on PR {github}#{d['number']} ({d['url']})"
+        if detail:
+            c["lines"] = failure_lines(github, c)
+            if c["lines"]:
+                c["note"] += ":\n" + "\n".join((f"{l['path']}:{l['line']}: " if l.get("path") else "") + l["text"] for l in c["lines"])
+    comments = []
+    if d["state"] == "OPEN":
+        owner, name = github.split("/", 1)
+        try:
+            threads = gh("api", "graphql", "-f", f"query={THREADS}", "-F", f"o={owner}", "-F", f"r={name}", "-F", f"n={d['number']}")
+            for t in threads["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]:
+                if t["isResolved"] or not t["comments"]["nodes"]:
+                    continue
+                c = t["comments"]["nodes"][0]
+                line = t.get("line") or t.get("originalLine")
+                comments.append({
+                    "path": t["path"], "line": line, "body": c["body"],
+                    "author": (c.get("author") or {}).get("login", ""), "when": ago(c.get("createdAt")),
+                    "note": f"Review comment on PR {github}#{d['number']} at {t['path']}:{line} by "
+                            + (c.get("author") or {}).get("login", "someone") + f": {c['body']}",
+                })
+        except Exception:
+            pass
+    chip = []
+    if failed:
+        chip.append({"text": f"✗ {len(failed)}", "tone": "bad"})
+    if running:
+        chip.append({"text": f"● {len(running)}", "tone": "warn"})
+    if passed:
+        chip.append({"text": f"✓ {len(passed)}", "tone": "good"})
+    if comments:
+        chip.append({"text": f"{len(comments)} comment{'s' if len(comments) != 1 else ''}", "tone": "neutral"})
+    card["chip"] = chip
+    card["checks"] = failed + running + passed
+    card["comments"] = comments
+    return {"cards": [card], "refresh": 30 if busy else 120}
+
+
 def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
@@ -224,6 +333,8 @@ def main():
         out = related(req["ref"], req.get("context", {}))
     elif kind == "badge":
         out = badge(req.get("repo", {}))
+    elif kind == "work":
+        out = work(req.get("repo", {}), bool(req.get("detail")))
     else:
         out = {"error": f"unknown request {kind}"}
     json.dump(out, sys.stdout)

@@ -169,6 +169,15 @@ fn widget_point(widget: &impl IsA<gtk::Widget>, event: &gtk::gdk::Event) -> Opti
     Some((p.x() as f64, p.y() as f64))
 }
 
+/// Pastes `text` into Claude's prompt without sending it.
+pub(crate) fn paste_to_prompt(tab: &Tab, text: &str) {
+    tab.term.feed_child(b"\x1b[200~");
+    tab.term.feed_child(format!("{text} ").as_bytes());
+    tab.term.feed_child(b"\x1b[201~");
+    tab.prompt_dirty.set(true);
+    tab.term.grab_focus();
+}
+
 fn clear(b: &gtk::Box) {
     while let Some(c) = b.first_child() {
         b.remove(&c);
@@ -413,12 +422,9 @@ fn card_widget(view: &Rc<View>, app: &Rc<App>, plugins: &[Plugin], index: usize,
         let (weak_tab, popover) = (view.tab.clone(), view.popover.clone());
         add.connect_clicked(move |_| {
             popover.popdown();
-            let Some(tab) = weak_tab.upgrade() else { return };
-            tab.term.feed_child(b"\x1b[200~");
-            tab.term.feed_child(format!("{note} ").as_bytes());
-            tab.term.feed_child(b"\x1b[201~");
-            tab.prompt_dirty.set(true);
-            tab.term.grab_focus();
+            if let Some(tab) = weak_tab.upgrade() {
+                paste_to_prompt(&tab, &note);
+            }
         });
         actions.append(&add);
     }
@@ -625,6 +631,10 @@ impl App {
                 }
             }
             app.sync_badges();
+            let tabs: Vec<Rc<Tab>> = app.tabs.borrow().clone();
+            for tab in &tabs {
+                app.files_work(tab, false, None);
+            }
             if app.badge_timer.borrow().is_none() {
                 let weak = Rc::downgrade(&app);
                 let id = glib::timeout_add_seconds_local(30, move || match weak.upgrade() {
