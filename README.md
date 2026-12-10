@@ -96,7 +96,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 | Ctrl+Shift+O | New session in a folder you pick (also in the sessions menu) |
 | Ctrl+Shift+W | Close tab |
 | Ctrl+Shift+R | Restart an ended session |
-| Ctrl+Shift+C / V | Copy / paste |
+| Ctrl+Shift+C / V | Copy / paste, in the terminal that has focus (Claude or the terminal panel) |
 | Ctrl+Shift+P | Open or close the stage panel |
 | Ctrl+Shift+E | Files panel on All files (again: close) |
 | Ctrl+Shift+D | Files panel on Changes (again: close) |

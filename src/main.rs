@@ -926,6 +926,15 @@ impl App {
         });
     }
 
+    /// The terminal with keyboard focus (the terminal panel's shell, say), or
+    /// the current tab's Claude terminal.
+    fn focused_term(&self) -> Option<vte::Terminal> {
+        let focused = self.active_win().and_then(|w| gtk::prelude::RootExt::focus(&w.window));
+        focused
+            .and_then(|f| f.downcast::<vte::Terminal>().ok())
+            .or_else(|| self.current_tab().map(|t| t.term.clone()))
+    }
+
     fn apply_config(&self, config: Config) {
         *self.config.borrow_mut() = config;
         for t in self.tabs.borrow().iter() {
@@ -1273,15 +1282,18 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         }
     });
     add_action(app, &window, "copy", |app| {
-        if let Some(t) = app.current_tab() {
-            t.term.copy_clipboard_format(vte::Format::Text);
+        if let Some(term) = app.focused_term() {
+            term.copy_clipboard_format(vte::Format::Text);
         }
     });
     add_action(app, &window, "paste", |app| {
-        if let Some(t) = app.current_tab() {
+        let Some(term) = app.focused_term() else { return };
+        if let Some(t) = app.current_tab()
+            && t.term == term
+        {
             t.prompt_dirty.set(true);
-            t.term.paste_clipboard();
         }
+        term.paste_clipboard();
     });
     add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
