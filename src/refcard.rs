@@ -87,28 +87,36 @@ impl App {
     pub(crate) fn attach_refs(self: &Rc<Self>, term: &vte::Terminal, tab: &Rc<Tab>) {
         self.ref_terms.borrow_mut().push(term.downgrade());
         self.add_ref_regexes(term);
-        let click = gtk::GestureClick::new();
-        click.set_button(1);
-        click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let pressed_at = Rc::new(Cell::new((f64::NAN, f64::NAN)));
-        let at = pressed_at.clone();
-        click.connect_pressed(move |_, n, x, y| at.set(if n == 1 { (x, y) } else { (f64::NAN, f64::NAN) }));
+        let raw = gtk::EventControllerLegacy::new();
+        raw.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let pressed_at: Rc<Cell<Option<(f64, f64, u32)>>> = Rc::new(Cell::new(None));
         let (weak_app, weak_tab) = (Rc::downgrade(self), Rc::downgrade(tab));
-        click.connect_released(move |gesture, _, x, y| {
-            let (px, py) = pressed_at.get();
-            if (px - x).abs() > 3.0 || (py - y).abs() > 3.0 {
-                return;
+        raw.connect_event(move |controller, event| {
+            let button = event.downcast_ref::<gtk::gdk::ButtonEvent>().map(|b| b.button());
+            if button != Some(1) {
+                return glib::Propagation::Proceed;
             }
-            let Some(term) = gesture.widget().and_downcast::<vte::Terminal>() else { return };
-            if term.has_selection() {
-                return;
+            let Some(term) = controller.widget().and_downcast::<vte::Terminal>() else { return glib::Propagation::Proceed };
+            let Some((x, y)) = widget_point(&term, event) else { return glib::Propagation::Proceed };
+            match event.event_type() {
+                gtk::gdk::EventType::ButtonPress => pressed_at.set(Some((x, y, event.time()))),
+                gtk::gdk::EventType::ButtonRelease => {
+                    let Some((px, py, t)) = pressed_at.take() else { return glib::Propagation::Proceed };
+                    let plain = !event.modifier_state().intersects(gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::CONTROL_MASK);
+                    if plain && (px - x).abs() <= 3.0 && (py - y).abs() <= 3.0 && event.time().wrapping_sub(t) < 600 {
+                        if let (Some(text), _) = term.check_match_at(x, y)
+                            && let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade())
+                        {
+                            let text = text.trim().to_string();
+                            glib::idle_add_local_once(move || app.show_ref(&tab, &term, x, y, &text));
+                        }
+                    }
+                }
+                _ => {}
             }
-            let (Some(text), _) = term.check_match_at(x, y) else { return };
-            if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                app.show_ref(&tab, &term, x, y, text.trim());
-            }
+            glib::Propagation::Proceed
         });
-        term.add_controller(click);
+        term.add_controller(raw);
     }
 
     pub(crate) fn tab_roots(&self, tab: &Tab) -> Vec<String> {
@@ -121,7 +129,8 @@ impl App {
         popover.add_css_class("codey-ref");
         popover.set_parent(anchor);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.set_position(gtk::PositionType::Bottom);
+        let below = y < anchor.as_ref().height() as f64 / 2.0;
+        popover.set_position(if below { gtk::PositionType::Bottom } else { gtk::PositionType::Top });
         let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
         body.set_width_request(420);
         let scroll = gtk::ScrolledWindow::builder()
@@ -149,6 +158,15 @@ impl App {
         open(&view, text, false);
         popover.popup();
     }
+}
+
+/// An event's position in `widget`'s coordinates (events come in surface coordinates).
+fn widget_point(widget: &impl IsA<gtk::Widget>, event: &gtk::gdk::Event) -> Option<(f64, f64)> {
+    let (x, y) = event.position()?;
+    let native = widget.native()?;
+    let (sx, sy) = native.surface_transform();
+    let p = native.compute_point(widget, &gtk::graphene::Point::new((x - sx) as f32, (y - sy) as f32))?;
+    Some((p.x() as f64, p.y() as f64))
 }
 
 fn clear(b: &gtk::Box) {
