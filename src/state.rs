@@ -94,8 +94,9 @@ pub struct SavedWindow {
 pub struct Config {
     pub font: String,
     pub claude_args: Vec<String>,
-    /// Folder the first tab (and any session with no folder to inherit) starts
-    /// in. `~` is expanded; unset or not a folder: the home folder.
+    /// Folder new sessions start in: the first tab and every new tab. `~` is
+    /// expanded; not a folder: the home folder. Unset: the first tab starts in
+    /// the home folder and a new tab in the current tab's folder.
     pub default_dir: Option<String>,
     pub scrollback_lines: i64,
     pub stage_max_gb: f64,

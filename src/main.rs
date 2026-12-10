@@ -1284,8 +1284,12 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
 
     add_action(app, &window, "new-tab", |app| {
-        let record = TabRecord::new(app.current_cwd(), app.config.borrow().claude_args.clone());
-        app.open_tab(record, true);
+        let dir = {
+            let config = app.config.borrow();
+            if config.default_dir.is_some() { config.start_dir() } else { app.current_cwd() }
+        };
+        let args = app.config.borrow().claude_args.clone();
+        app.open_tab(TabRecord::new(dir, args), true);
     });
     add_action(app, &window, "new-tab-in", |app| {
         let Some(win) = app.active_win() else { return };

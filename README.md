@@ -130,7 +130,7 @@ Everything else is in the [reference](#reference) below. If something seems off,
 ```
 
 - `claude_args` are passed to `claude` in new tabs; restored tabs reuse the flags their session was started with.
-- `default_dir` is the folder the first tab starts in when no tabs are saved (default: your home folder; `~` is expanded). Restored tabs keep their own folders, and Ctrl+Shift+T still follows the current tab.
+- `default_dir` is the folder new sessions start in: the first tab when no tabs are saved, and every new tab (Ctrl+Shift+T), instead of the current tab's folder (`~` is expanded). Unset, the first tab starts in your home folder and a new tab follows the current tab. Restored tabs keep their own folders.
 - `stage_*` limit the stage's history on disk (see [the stage](#the-stage)).
 
 codey keeps its tabs in `~/.local/state/codey/tabs.json`. Each time the number of tabs drops, the previous state is saved in `~/.local/state/codey/history/<unix-time>.json` (the last 30); copy one over `tabs.json` while codey is closed to get those tabs back.
