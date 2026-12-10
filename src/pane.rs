@@ -352,6 +352,11 @@ impl App {
                 {
                     return Some(json!({ "ok": true, "ignored": "not this tab's own claude" }));
                 }
+                if req["event"] == "PreToolUse" {
+                    let conn = conn.clone();
+                    self.diff_before(&tab, &req["data"], move || reply_later(conn, json!({ "ok": true })));
+                    return None;
+                }
                 self.apply_hook(
                     &tab,
                     req["event"].as_str().unwrap_or_default(),

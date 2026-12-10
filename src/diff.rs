@@ -1,8 +1,10 @@
 //! The files panel's changes: what a branch changes against the branch it was branched
 //! from, since the point where it left it, including uncommitted and untracked files; on the
 //! default branch, the uncommitted changes. The repositories are the tab's
-//! folder and every one Claude edited a file in (from `PostToolUse` hooks, or
-//! the transcript for a tab that predates them), most recently edited first.
+//! folder, every one Claude edited a file in (from `PostToolUse` hooks, or the
+//! transcript for a tab that predates them), and every one a Bash command
+//! changed (its state before and after, from `PreToolUse` and `PostToolUse`),
+//! most recently edited first.
 //! git runs off the UI thread, with optional locks off so it never contends
 //! with Claude's own git commands for the index.
 
@@ -28,6 +30,7 @@ pub struct DiffState {
     again: Cell<bool>,
     poll: RefCell<Option<glib::SourceId>>,
     scanned: Cell<bool>,
+    before: RefCell<Vec<(String, Vec<(String, String)>)>>,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -69,7 +72,110 @@ pub(crate) fn root_of(dir: &Path) -> Option<String> {
     git(dir, &["rev-parse", "--show-toplevel"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// The most folders one Bash command is looked at for repositories.
+const MAX_COMMAND_DIRS: usize = 12;
+/// Bash commands whose before-state is kept while they run.
+const MAX_PENDING: usize = 16;
+
+/// Folders a Bash command works in: its working folder, the targets of `cd`
+/// and `git -C`, and the folders of absolute or `~` paths. Relative `cd`
+/// targets are taken from the folder before them.
+pub(crate) fn command_dirs(command: &str, cwd: &str) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let expand = |t: &str, base: &Path| -> PathBuf {
+        if t == "~" {
+            home.clone()
+        } else if let Some(rest) = t.strip_prefix("~/") {
+            home.join(rest)
+        } else {
+            base.join(t)
+        }
+    };
+    let mut base = PathBuf::from(cwd);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let push = |d: PathBuf, dirs: &mut Vec<PathBuf>| {
+        if !d.as_os_str().is_empty() && !dirs.contains(&d) && dirs.len() < MAX_COMMAND_DIRS {
+            dirs.push(d);
+        }
+    };
+    if !cwd.is_empty() {
+        push(base.clone(), &mut dirs);
+    }
+    let tokens: Vec<String> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`' | '<' | '>'))
+        .map(|t| t.trim_matches(|c| matches!(c, '\'' | '"' | ',')).trim_start_matches("$("))
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    for (i, t) in tokens.iter().enumerate() {
+        let prev = i.checked_sub(1).map(|j| tokens[j].as_str());
+        if t.starts_with('$') || t.contains('*') {
+            continue;
+        }
+        if prev == Some("cd") && !t.starts_with('-') {
+            base = expand(t, &base);
+            push(base.clone(), &mut dirs);
+        } else if prev == Some("-C") && i >= 2 && tokens[..i - 1].iter().rev().take(3).any(|x| x == "git") {
+            push(expand(t, &base), &mut dirs);
+        } else if t.starts_with('/') || t.starts_with("~/") {
+            let p = expand(t.split('=').next_back().unwrap_or(t), &base);
+            push(if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }, &mut dirs);
+        }
+    }
+    dirs
+}
+
+/// The branch a repository's work is merged into: origin's HEAD, or the first
+/// of main and master that exists.
+fn default_branch(root: &Path) -> Option<String> {
+    git(root, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            ["origin/main", "origin/master", "main", "master"]
+                .into_iter()
+                .find(|r| git(root, &["rev-parse", "--verify", "-q", r]).is_some())
+                .map(str::to_string)
+        })
+}
+
+/// What a command can change in a repository: the branch, HEAD, the status,
+/// and the size and time of every changed file.
+fn state(root: &str) -> String {
+    let root = Path::new(root);
+    let head = git_any(root, &["rev-parse", "--symbolic-full-name", "HEAD", "HEAD"]);
+    let status = git_status(root);
+    let mut sig = format!("{head}\0{status}");
+    for entry in status.split('\0').filter(|e| e.len() > 3) {
+        if let Ok(m) = std::fs::metadata(root.join(&entry[3..])) {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+            sig.push_str(&format!("\0{}:{}", m.len(), t.as_nanos()));
+        }
+    }
+    sig
+}
+
+/// The repositories a Bash command names that aren't in `known`, with their
+/// state before it runs.
+fn command_states(command: &str, cwd: &str, known: &[String]) -> Vec<(String, String)> {
+    let mut roots: Vec<String> = Vec::new();
+    for dir in command_dirs(command, cwd) {
+        if let Some(root) = root_of(&dir)
+            && !roots.contains(&root)
+            && !known.contains(&root)
+        {
+            roots.push(root);
+        }
+    }
+    roots.into_iter().map(|r| {
+        let s = state(&r);
+        (r, s)
+    }).collect()
+}
+
 /// Repositories a session's transcript edited files in, most recent first.
+/// Bash commands aren't counted: a transcript can't tell which of the
+/// repositories a command named it changed.
 fn transcript_repos(transcript: &str) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -120,16 +226,7 @@ fn repo(root: &str) -> Repo {
     let Some(branch) = git(&root, &["symbolic-ref", "--short", "-q", "HEAD"]).map(|b| b.trim().to_string()) else {
         return Repo { root, branch: "detached HEAD".into(), mode: Mode::Uncommitted { why: "detached HEAD".into() } };
     };
-    let default = git(&root, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            ["origin/main", "origin/master", "main", "master"]
-                .into_iter()
-                .find(|r| git(&root, &["rev-parse", "--verify", "-q", r]).is_some())
-                .map(str::to_string)
-        });
-    let mode = match default {
+    let mode = match default_branch(&root) {
         None => Mode::Uncommitted { why: "no default branch".into() },
         Some(d) if d.strip_prefix("origin/").unwrap_or(&d) == branch => {
             Mode::Uncommitted { why: format!("on the default branch, {branch}") }
@@ -399,8 +496,11 @@ impl App {
     }
 
     /// A `PostToolUse` hook for an edit tool: the edited file's repository
-    /// moves to the front of the tab's list.
+    /// moves to the front of the tab's list. For Bash, see `diff_ran`.
     pub(crate) fn diff_edited(self: &Rc<Self>, tab: &Rc<Tab>, data: &Value) {
+        if data["tool_name"] == "Bash" {
+            return self.diff_ran(tab, data);
+        }
         let Some(dir) = edited_path(&data["tool_input"]).and_then(|p| Path::new(p).parent()).map(Path::to_path_buf) else {
             return;
         };
@@ -425,6 +525,64 @@ impl App {
         });
     }
 
+    /// A `PreToolUse` hook for Bash: the state of the repositories the command
+    /// names that the tab doesn't list yet, taken before `done` lets it run.
+    pub(crate) fn diff_before(self: &Rc<Self>, tab: &Rc<Tab>, data: &Value, done: impl FnOnce() + 'static) {
+        let id = data["tool_use_id"].as_str().unwrap_or_default().to_string();
+        let command = data["tool_input"]["command"].as_str().unwrap_or_default().to_string();
+        let cwd = data["cwd"].as_str().map(str::to_string).unwrap_or_else(|| tab.record.borrow().cwd.clone());
+        let known = known_repos(&tab.record.borrow().cwd, &tab.record.borrow().repos);
+        let weak_tab = Rc::downgrade(tab);
+        glib::spawn_future_local(async move {
+            let states = gio::spawn_blocking(move || command_states(&command, &cwd, &known)).await.unwrap_or_default();
+            if let Some(tab) = weak_tab.upgrade()
+                && !states.is_empty()
+            {
+                let mut before = tab.diff.before.borrow_mut();
+                before.retain(|(i, _)| *i != id);
+                before.push((id, states));
+                let excess = before.len().saturating_sub(MAX_PENDING);
+                before.drain(..excess);
+            }
+            done();
+        });
+    }
+
+    /// After a Bash command: the repositories whose state it changed join the
+    /// front of the tab's list.
+    fn diff_ran(self: &Rc<Self>, tab: &Rc<Tab>, data: &Value) {
+        let id = data["tool_use_id"].as_str().unwrap_or_default();
+        let states = {
+            let mut before = tab.diff.before.borrow_mut();
+            let Some(at) = before.iter().position(|(i, _)| i == id) else { return };
+            before.remove(at).1
+        };
+        let weak_app = Rc::downgrade(self);
+        let weak_tab = Rc::downgrade(tab);
+        glib::spawn_future_local(async move {
+            let changed = gio::spawn_blocking(move || {
+                states.into_iter().filter(|(root, was)| state(root) != *was).map(|(root, _)| root).collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+            if changed.is_empty() {
+                return;
+            }
+            {
+                let mut r = tab.record.borrow_mut();
+                for root in changed.into_iter().rev() {
+                    r.repos.retain(|x| *x != root);
+                    r.repos.insert(0, root);
+                }
+                r.repos.truncate(MAX_REPOS);
+            }
+            app.save_if_changed();
+            app.diff_refresh(&tab);
+            app.files_refresh(&tab);
+        });
+    }
+
     /// Polls for changes while the panel is open; Claude's edits don't touch
     /// anything a file monitor could watch cheaply across a whole repository.
     pub(crate) fn diff_shown(self: &Rc<Self>, tab: &Rc<Tab>, shown: bool) {
@@ -445,5 +603,33 @@ impl App {
             glib::ControlFlow::Continue
         });
         tab.diff.poll.replace(Some(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs(command: &str, cwd: &str) -> Vec<String> {
+        command_dirs(command, cwd).into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn cd_targets_and_cwd() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(dirs("cd ~/repos/helpcenter && sed -i 's/a/b/' src/x.cs", "/w"), ["/w".to_string(), format!("{home}/repos/helpcenter")]);
+        assert_eq!(dirs("cd sub; cd ../other", "/w"), ["/w", "/w/sub", "/w/sub/../other"]);
+    }
+
+    #[test]
+    fn git_dash_c_and_absolute_paths() {
+        assert_eq!(dirs("git -C /srv/repo status", "/w"), ["/w", "/srv/repo"]);
+        assert_eq!(dirs("cat /etc/hostname", ""), ["/etc"]);
+        assert_eq!(dirs("make -C build", "/w"), ["/w"]);
+    }
+
+    #[test]
+    fn skips_variables_and_globs() {
+        assert_eq!(dirs("cd $HOME/x && ls /tmp/*.log", "/w"), ["/w"]);
     }
 }

@@ -247,15 +247,19 @@ impl App {
         cmd.push(mcp.to_string());
         let hook = |event: &str| {
             let mut h = serde_json::json!({ "hooks": [{ "type": "command", "command": format!("{} hook {event}", quote(&exe)), "timeout": 5 }] });
-            if event == "PostToolUse" {
-                h["matcher"] = diff::EDIT_TOOLS.join("|").into();
+            match event {
+                "PostToolUse" => h["matcher"] = format!("{}|Bash", diff::EDIT_TOOLS.join("|")).into(),
+                "PreToolUse" | "PostToolUseFailure" => h["matcher"] = "Bash".into(),
+                _ => {}
             }
             serde_json::json!([h])
         };
         let hooks: serde_json::Map<String, serde_json::Value> = [
             "SessionStart",
             "UserPromptSubmit",
+            "PreToolUse",
             "PostToolUse",
+            "PostToolUseFailure",
             "Stop",
             "StopFailure",
             "Notification",
@@ -725,7 +729,7 @@ impl App {
             }
         }
         tab.hooks_seen.set(true);
-        if event == "PostToolUse" {
+        if matches!(event, "PostToolUse" | "PostToolUseFailure") {
             self.diff_edited(tab, data);
             return;
         }
