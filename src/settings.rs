@@ -78,6 +78,25 @@ pub fn present(parent: &impl IsA<gtk::Widget>, app: &Rc<App>, config: Config, ap
         });
     }
     terminal.add(&font_row);
+    let themes: Vec<String> = crate::theme::all().into_iter().map(|t| t.name).collect();
+    let names: Vec<&str> = themes.iter().map(String::as_str).collect();
+    let theme_row = adw::ComboRow::builder().title("Theme").subtitle("The terminal's colours").model(&gtk::StringList::new(&names)).build();
+    theme_row.set_selected(themes.iter().position(|n| *n == config.borrow().theme).unwrap_or(0) as u32);
+    let theme_folder = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open your themes folder").build();
+    theme_folder.add_css_class("flat");
+    theme_folder.connect_clicked(|b| open_folder(b, &crate::theme::user_dir()));
+    theme_row.add_suffix(&theme_folder);
+    {
+        let config = config.clone();
+        let save = save.clone();
+        theme_row.connect_selected_notify(move |r| {
+            if let Some(name) = themes.get(r.selected() as usize) {
+                config.borrow_mut().theme = name.clone();
+                save();
+            }
+        });
+    }
+    terminal.add(&theme_row);
     let scrollback = adw::SpinRow::with_range(1_000.0, 10_000_000.0, 1_000.0);
     scrollback.set_title("Scrollback lines");
     scrollback.set_value(config.borrow().scrollback_lines as f64);

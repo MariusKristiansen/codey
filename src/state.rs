@@ -98,6 +98,8 @@ pub struct SavedWindow {
 #[serde(default)]
 pub struct Config {
     pub font: String,
+    /// The theme's name: a built-in one or a file in ~/.config/codey/themes.
+    pub theme: String,
     pub claude_args: Vec<String>,
     pub new_tab_folder: String,
     pub check_updates: bool,
@@ -117,6 +119,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             font: "Monospace 11".into(),
+            theme: crate::theme::DEFAULT.into(),
             claude_args: vec!["--enable-auto-mode".into()],
             new_tab_folder: String::new(),
             check_updates: true,

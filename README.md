@@ -239,6 +239,25 @@ The ☰ button at the top right (F10). It is rebuilt every time it opens, so com
 
 The line at the bottom of the form is the command it will run. Commands without arguments run straight away.
 
+## Themes
+
+**Settings → Terminal → Theme** picks the terminal's colours, and the change shows at once in every tab: the Claude terminal, the terminal panel and the selected tab, which continues the terminal's background. Built in: codey (the default), Catppuccin Latte and Mocha, Dracula, Gruvbox Dark, Nord, Solarized Dark and Light, and Tokyo Night. The choice is `theme` in `~/.config/codey/config.json`.
+
+Your own themes are JSON files in `~/.config/codey/themes/` (the folder button beside the list opens it). The file's name is the theme's name unless it has a `name`; one named like a built-in theme replaces it. Reopen Settings to see a new file in the list.
+
+```json
+{
+  "foreground": "#f2d8c9",
+  "background": "#1b1210",
+  "cursor": "#ff8a4c",
+  "selection": "#4a2a1e",
+  "palette": ["#2a1a16", "#ff5f56", "#9bd16b", "#ffb347", "#6fa8dc", "#d98fd0", "#6fd0c0", "#e8cfc0",
+              "#6b4a3f", "#ff7b72", "#b5e48c", "#ffd27f", "#8fc1f0", "#f0a8e6", "#8fe6d8", "#fff1e8"]
+}
+```
+
+`palette` is the 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then their bright versions. `cursor` and `selection` are optional. Whatever a file leaves out or gets wrong comes from the default theme. Claude Code draws much of its screen in colours of its own, so with a light theme also pick a light theme in Claude Code (`/theme`).
+
 ## The stage
 
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.

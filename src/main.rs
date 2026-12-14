@@ -32,6 +32,7 @@ mod secrets;
 mod settings;
 mod shell;
 mod stage;
+mod theme;
 mod state;
 mod work;
 
@@ -54,10 +55,6 @@ fn app_id() -> String {
     std::env::var("CODEY_APP_ID").unwrap_or_else(|_| APP_ID.to_string())
 }
 const TAB_DRAG_PREFIX: &str = "codey-tab:";
-const PALETTE: [&str; 16] = [
-    "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
-    "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
-];
 
 struct Tab {
     uid: String,
@@ -120,6 +117,7 @@ struct App {
     windows: RefCell<Vec<Rc<Win>>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     config: RefCell<Config>,
+    theme: RefCell<theme::Theme>,
     quitting: Cell<bool>,
     shutting_down: Cell<bool>,
     restoring: Cell<bool>,
@@ -373,13 +371,21 @@ impl App {
         term.set_audible_bell(false);
         term.set_hexpand(true);
         term.set_vexpand(true);
-        let palette: Vec<gdk::RGBA> = PALETTE.iter().map(|c| rgba(c)).collect();
+        let theme = self.theme.borrow();
+        let palette: Vec<gdk::RGBA> = theme.palette.iter().map(|c| rgba(c)).collect();
         let palette_refs: Vec<&gdk::RGBA> = palette.iter().collect();
-        term.set_colors(
-            Some(&rgba("#e6e6e6")),
-            Some(&rgba("#282c34")),
-            &palette_refs,
-        );
+        term.set_colors(Some(&rgba(&theme.foreground)), Some(&rgba(&theme.background)), &palette_refs);
+        term.set_color_cursor(theme.cursor.as_deref().map(rgba).as_ref());
+        term.set_color_highlight(theme.selection.as_deref().map(rgba).as_ref());
+    }
+
+    /// Reads the configured theme again and applies it to the window's own style.
+    fn load_theme(&self) {
+        let theme = theme::find(&self.config.borrow().theme);
+        if let Some(display) = gdk::Display::default() {
+            menu::theme_css(&display, &theme);
+        }
+        *self.theme.borrow_mut() = theme;
     }
 
     fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
@@ -982,8 +988,11 @@ impl App {
 
     fn apply_config(&self, config: Config) {
         *self.config.borrow_mut() = config;
+        self.load_theme();
         for t in self.tabs.borrow().iter() {
             self.style_term(&t.term);
+            self.shell_style(t);
+            t.term.queue_draw();
         }
     }
 
@@ -1042,6 +1051,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
 
     pane::open_sandbox();
     let app = Rc::new(App {
+        theme: RefCell::new(theme::Theme::default()),
         gapp: gapp.clone(),
         windows: RefCell::new(Vec::new()),
         tabs: RefCell::new(Vec::new()),
@@ -1083,6 +1093,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         menu::install_css(&display);
         install_icons(&display);
     }
+    app.load_theme();
     appmenu::set_accels(gapp);
     app.start_socket();
     app.load_plugins();

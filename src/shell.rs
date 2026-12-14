@@ -137,6 +137,13 @@ impl App {
         }
     }
 
+    /// Font and colours again, after the settings changed.
+    pub(crate) fn shell_style(&self, tab: &Tab) {
+        if let Some(p) = tab.shell.panel.borrow().as_ref() {
+            self.style_term(&p.term);
+        }
+    }
+
     pub(crate) fn shell_zoom(&self, tab: &Tab, scale: f64) {
         if let Some(p) = tab.shell.panel.borrow().as_ref() {
             p.term.set_font_scale(scale);

@@ -89,6 +89,26 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 
 pub const TAB_WIDTH: i32 = 200;
 
+/// The parts of the window that continue the terminal: the selected tab and
+/// the terminal panel take the theme's background and foreground.
+pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme) {
+    thread_local! {
+        static PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
+        static ADDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let (bg, fg) = (&theme.background, &theme.foreground);
+    let css = format!(
+        ".codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected {{ background-color: {bg}; color: {fg}; }}\n\
+        .codey-shell {{ background-color: {bg}; }}\n"
+    );
+    PROVIDER.with(|p| {
+        p.load_from_string(&css);
+        if !ADDED.replace(true) {
+            gtk::style_context_add_provider_for_display(display, p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        }
+    });
+}
+
 pub fn install_css(display: &gtk::gdk::Display) {
     let css = gtk::CssProvider::new();
     css.load_from_string(CSS);
