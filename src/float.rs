@@ -20,10 +20,11 @@ pub enum Panel {
     Files,
     Terminal,
     Secrets,
+    Plugins,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 4] = [Panel::Stage, Panel::Files, Panel::Terminal, Panel::Secrets];
+    pub const ALL: [Panel; 5] = [Panel::Stage, Panel::Files, Panel::Terminal, Panel::Secrets, Panel::Plugins];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -31,6 +32,7 @@ impl Panel {
             Panel::Files => "files",
             Panel::Terminal => "terminal",
             Panel::Secrets => "secrets",
+            Panel::Plugins => "plugins",
         }
     }
 
@@ -87,6 +89,7 @@ pub(crate) fn panel_mode(app: &Rc<App>, tab: &Rc<Tab>, panel: Panel, mode: &str)
         Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
         Panel::Terminal => app.shell_mode(tab, mode),
         Panel::Secrets => app.secrets_mode(tab, mode),
+        Panel::Plugins => app.plugpanel_mode(tab, mode),
     }
 }
 
@@ -219,7 +222,7 @@ impl App {
                 self.files_refresh(tab);
                 self.diff_shown(tab, true);
             }
-            Panel::Stage | Panel::Terminal | Panel::Secrets => {}
+            Panel::Stage | Panel::Terminal | Panel::Secrets | Panel::Plugins => {}
         }
         self.sync_strip(tab);
     }
@@ -239,6 +242,7 @@ impl App {
             Panel::Files => self.ensure_files(tab).upcast(),
             Panel::Terminal => self.ensure_shell(tab).upcast(),
             Panel::Secrets => self.ensure_secrets(tab).upcast(),
+            Panel::Plugins => self.ensure_plugpanel(tab).upcast(),
         }
     }
 

@@ -66,6 +66,18 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-shell-folder { margin: 0 6px 0 8px; color: #a8a8a8; }
 .codey-shell-button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 6px; color: #f0f0f0; }
 .codey-shell-button.codey-shell-on { background-color: rgba(255,255,255,.15); }
+.codey-plug-head { min-height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid alpha(currentColor, 0.1); }
+.codey-plug-picks { padding: 10px 12px 0 12px; }
+.codey-plug-summary { padding: 10px 12px 6px 12px; }
+.codey-plug-summary.tone-good { color: #8fbf7f; }
+.codey-plug-summary.tone-bad { color: #e06c75; }
+.codey-plug-summary.tone-warn { color: #e5c07b; }
+.codey-plug-body { padding: 0 8px 12px 8px; }
+.codey-plug-row { min-height: 28px; padding: 0 4px; }
+.codey-plug-leaf { margin-left: 22px; }
+.codey-plug-rows { margin-left: 16px; }
+.codey-plug-detail { font-size: 0.9em; }
+.codey-plug-add { min-width: 24px; min-height: 24px; padding: 0; }
 .codey-secrets-head { min-height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 .codey-secrets-body { padding: 12px; }
 .codey-secrets-form { padding: 12px; }

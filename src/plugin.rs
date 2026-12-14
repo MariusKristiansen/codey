@@ -64,6 +64,24 @@ pub struct Probe {
     pub patterns: Vec<String>,
     pub instructions: Option<String>,
     pub tools: Vec<Tool>,
+    pub panel: Option<PanelSpec>,
+}
+
+/// A plug-in's panel: its title and the views it can be asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelSpec {
+    pub title: String,
+    pub views: Vec<String>,
+}
+
+impl PanelSpec {
+    fn parse(answer: &Value, name: &str) -> Option<PanelSpec> {
+        let panel = answer["panel"].as_object()?;
+        Some(PanelSpec {
+            title: panel.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or(name).to_string(),
+            views: panel.get("views").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
+        })
+    }
 }
 
 /// A tool a plug-in offers Claude sessions, through `codey mcp`.
@@ -106,6 +124,7 @@ pub struct Plugin {
     pub patterns: Vec<String>,
     pub instructions: Option<String>,
     pub tools: Vec<Tool>,
+    pub panel: Option<PanelSpec>,
     regexes: Vec<onig::Regex>,
     pub off: Option<String>,
     pub disabled: bool,
@@ -254,6 +273,7 @@ fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Probe, String> {
             .unwrap_or_default(),
         instructions: answer["instructions"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from),
         tools: Tool::parse(&answer),
+        panel: PanelSpec::parse(&answer, &runner.name),
     })
 }
 
@@ -293,9 +313,9 @@ pub fn find_all(turned_off: &[String]) -> Vec<Found> {
 
 impl Plugin {
     pub fn compile(found: Found) -> Plugin {
-        let (patterns, instructions, tools, off) = match found.state {
-            Ok(p) => (p.patterns, p.instructions, p.tools, None),
-            Err(e) => (vec![], None, vec![], Some(e)),
+        let (patterns, instructions, tools, panel, off) = match found.state {
+            Ok(p) => (p.patterns, p.instructions, p.tools, p.panel, None),
+            Err(e) => (vec![], None, vec![], None, Some(e)),
         };
         let mut regexes = Vec::new();
         let mut good = Vec::new();
@@ -308,7 +328,7 @@ impl Plugin {
                 Err(e) => eprintln!("codey: plug-in {}: bad pattern {p}: {e}", found.runner.name),
             }
         }
-        Plugin { runner: found.runner, requires: found.requires, patterns: good, instructions, tools, regexes, off, disabled: found.disabled }
+        Plugin { runner: found.runner, requires: found.requires, patterns: good, instructions, tools, panel, regexes, off, disabled: found.disabled }
     }
 
     /// Whether `text` as a whole is one of this plug-in's references.
@@ -405,7 +425,7 @@ mod tests {
         let p = Plugin::compile(Found {
             runner: Runner { name: "t".into(), description: String::new(), dir: PathBuf::new(), run: vec![], timeout: Duration::from_secs(1) },
             requires: vec![],
-            state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None, tools: vec![] }),
+            state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None, tools: vec![], panel: None }),
             disabled: false,
         });
         assert!(p.claims("DUT-12"));

@@ -21,6 +21,7 @@ mod narrate;
 mod pane;
 mod update;
 mod plugin;
+mod plugpanel;
 mod record;
 mod refcard;
 mod search;
@@ -90,6 +91,7 @@ struct Tab {
     files: files::FilesState,
     shell: shell::ShellState,
     secrets: secrets::SecretsState,
+    plugpanel: plugpanel::PlugPanelState,
     popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
@@ -415,6 +417,7 @@ impl App {
                     float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
                     float::Panel::Terminal => ("codey-terminal-symbolic", "Terminal (Ctrl+`)"),
                     float::Panel::Secrets => ("codey-secrets-symbolic", "Secrets"),
+                    float::Panel::Plugins => ("application-x-addon-symbolic", "Plug-ins"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
@@ -444,6 +447,7 @@ impl App {
             files: files::FilesState::default(),
             shell: shell::ShellState::default(),
             secrets: secrets::SecretsState::default(),
+            plugpanel: plugpanel::PlugPanelState::default(),
             popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
@@ -509,6 +513,7 @@ impl App {
                 }),
             );
         }
+        self.plugpanel_button(&tab);
         for (panel, button) in &panel_buttons {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(&tab);
@@ -1357,6 +1362,11 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     add_action(app, &window, "toggle-stage", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Stage);
+        }
+    });
+    add_action(app, &window, "toggle-plugins", |app| {
+        if let Some(t) = app.current_tab() {
+            app.toggle_panel(&t, float::Panel::Plugins);
         }
     });
     add_action(app, &window, "toggle-terminal", |app| {

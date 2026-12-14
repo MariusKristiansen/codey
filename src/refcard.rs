@@ -68,6 +68,7 @@ impl App {
                 app.add_ref_regexes(&term);
             }
             app.refresh_badges();
+            app.plugpanel_reloaded();
             done();
         });
     }
