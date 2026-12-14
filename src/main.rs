@@ -104,6 +104,11 @@ struct Tab {
 struct Win {
     window: adw::ApplicationWindow,
     view: adw::TabView,
+    tab_bar: adw::TabBar,
+    toolbar: adw::ToolbarView,
+    header: adw::HeaderBar,
+    /// Counts pointer moves in and out of the top bar, so a late hide can tell it is stale.
+    bar_turn: Cell<u32>,
     quiet_button: gtk::ToggleButton,
     restart_banner: adw::Banner,
     doctor_banner: adw::Banner,
@@ -118,6 +123,8 @@ struct App {
     tabs: RefCell<Vec<Rc<Tab>>>,
     config: RefCell<Config>,
     theme: RefCell<theme::Theme>,
+    /// The page the tab bar's menu is open on.
+    menu_page: RefCell<Option<adw::TabPage>>,
     quitting: Cell<bool>,
     shutting_down: Cell<bool>,
     restoring: Cell<bool>,
@@ -173,7 +180,11 @@ fn rgba(hex: &str) -> gdk::RGBA {
 }
 
 fn title_for(record: &TabRecord) -> String {
-    record.name.clone().unwrap_or_else(|| "claude".into())
+    let name = record.name.clone().unwrap_or_else(|| "claude".into());
+    match record.glyph.as_deref().filter(|g| !g.is_empty()) {
+        Some(glyph) => format!("{glyph} {name}"),
+        None => name,
+    }
 }
 
 impl App {
@@ -374,7 +385,9 @@ impl App {
         let theme = self.theme.borrow();
         let palette: Vec<gdk::RGBA> = theme.palette.iter().map(|c| rgba(c)).collect();
         let palette_refs: Vec<&gdk::RGBA> = palette.iter().collect();
-        term.set_colors(Some(&rgba(&theme.foreground)), Some(&rgba(&theme.background)), &palette_refs);
+        let mut background = rgba(&theme.background);
+        background.set_alpha(self.config.borrow().opacity() as f32);
+        term.set_colors(Some(&rgba(&theme.foreground)), Some(&background), &palette_refs);
         term.set_color_cursor(theme.cursor.as_deref().map(rgba).as_ref());
         term.set_color_highlight(theme.selection.as_deref().map(rgba).as_ref());
     }
@@ -383,9 +396,89 @@ impl App {
     fn load_theme(&self) {
         let theme = theme::find(&self.config.borrow().theme);
         if let Some(display) = gdk::Display::default() {
-            menu::theme_css(&display, &theme);
+            let config = self.config.borrow();
+            let style = if theme::TAB_STYLES.contains(&config.tab_style.as_str()) { config.tab_style.clone() } else { theme.tabs.style.clone() };
+            menu::theme_css(&display, &theme, &style, config.opacity());
         }
         *self.theme.borrow_mut() = theme;
+    }
+
+    /// Gives each tab in the bar the class of its colour. The bar's tabs are
+    /// libadwaita's own widgets, found by their CSS name and matched to their
+    /// pages by their `page` property, or by their order without it.
+    pub(crate) fn sync_tab_colors(&self) {
+        for win in self.wins() {
+            let mut widgets = Vec::new();
+            fitbox::all_by_css_name(win.tab_bar.upcast_ref(), "tab", &mut widgets);
+            for (i, widget) in widgets.iter().enumerate() {
+                let page = if widget.find_property("page").is_some() {
+                    widget.property::<Option<adw::TabPage>>("page")
+                } else {
+                    (i < win.view.n_pages() as usize).then(|| win.view.nth_page(i as i32))
+                };
+                let colour = page.and_then(|p| self.tab_for_page(&p)).and_then(|t| t.record.borrow().color.clone());
+                for (name, _) in theme::TAB_COLOURS {
+                    let class = format!("codey-tab-{name}");
+                    if colour.as_deref() == Some(name) {
+                        widget.add_css_class(&class);
+                    } else {
+                        widget.remove_css_class(&class);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The tab its bar's menu was opened on, or else the selected one.
+    fn menu_tab(&self) -> Option<Rc<Tab>> {
+        let page = self.menu_page.borrow().clone();
+        page.and_then(|p| self.tab_for_page(&p)).or_else(|| self.current_tab())
+    }
+
+    fn set_tab_color(&self, tab: &Tab, name: &str) {
+        tab.record.borrow_mut().color = theme::TAB_COLOURS.iter().any(|(n, _)| *n == name).then(|| name.to_string());
+        self.sync_tab_colors();
+        self.save_if_changed();
+    }
+
+    fn set_tab_glyph(&self, tab: &Tab, glyph: &str) {
+        let glyph: String = glyph.trim().chars().take(8).collect();
+        tab.record.borrow_mut().glyph = (!glyph.is_empty()).then_some(glyph);
+        self.retitle(tab);
+        self.save_if_changed();
+    }
+
+    /// Asks for the tab's glyph: any character or two, an emoji, a Nerd Font icon.
+    fn ask_tab_glyph(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some(win) = self.win_of_view_page(&tab.page) else { return };
+        let entry = gtk::Entry::builder()
+            .text(tab.record.borrow().glyph.clone().unwrap_or_default())
+            .placeholder_text("★, an emoji, a Nerd Font icon…")
+            .activates_default(true)
+            .build();
+        let dialog = adw::AlertDialog::new(Some("Tab glyph"), Some("A character or two shown before the tab's name."));
+        dialog.set_extra_child(Some(&entry));
+        dialog.add_responses(&[("cancel", "Cancel"), ("clear", "Remove"), ("set", "Set")]);
+        dialog.set_default_response(Some("set"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("set", adw::ResponseAppearance::Suggested);
+        dialog.set_focus(Some(&entry));
+        let (weak, weak_tab) = (Rc::downgrade(self), Rc::downgrade(tab));
+        let field = entry.clone();
+        dialog.choose(Some(&win.window), None::<&gio::Cancellable>, move |response| {
+            let entry = field;
+            let (Some(app), Some(tab)) = (weak.upgrade(), weak_tab.upgrade()) else { return };
+            match response.as_str() {
+                "set" => app.set_tab_glyph(&tab, &entry.text()),
+                "clear" => app.set_tab_glyph(&tab, ""),
+                _ => {}
+            }
+        });
+        entry.grab_focus();
+    }
+
+    fn win_of_view_page(&self, page: &adw::TabPage) -> Option<Rc<Win>> {
+        self.wins().into_iter().find(|w| (0..w.view.n_pages()).any(|i| &w.view.nth_page(i) == page))
     }
 
     fn open_tab(self: &Rc<Self>, record: TabRecord, select: bool) -> Rc<Tab> {
@@ -677,6 +770,7 @@ impl App {
     }
 
     fn poll(&self) {
+        self.sync_tab_colors();
         let keep: Vec<i32> = self
             .tabs
             .borrow()
@@ -994,6 +1088,46 @@ impl App {
             self.shell_style(t);
             t.term.queue_draw();
         }
+        for win in self.wins() {
+            self.top_bar_mode(&win);
+        }
+    }
+
+    /// With the top bar hidden, the terminal runs to the window's top edge and
+    /// the bar slides over it, so showing it doesn't reflow the terminal.
+    fn top_bar_mode(&self, win: &Win) {
+        let hide = self.config.borrow().hide_top_bar;
+        win.toolbar.set_extend_content_to_top_edge(hide);
+        win.toolbar.set_reveal_top_bars(!hide);
+    }
+
+    /// The pointer moved to `y` in the window, or left it (`None`): shows the
+    /// hidden top bar at the top edge and hides it again a moment after the
+    /// pointer has left it, unless one of its menus is open.
+    fn top_bar_pointer(self: &Rc<Self>, win: &Rc<Win>, y: Option<f64>) {
+        if !self.config.borrow().hide_top_bar {
+            return;
+        }
+        let shown = win.toolbar.reveals_top_bars();
+        let bar = f64::from(win.header.height());
+        if matches!(y, Some(y) if y < if shown { bar + 12.0 } else { 4.0 }) {
+            win.bar_turn.set(win.bar_turn.get().wrapping_add(1));
+            win.toolbar.set_reveal_top_bars(true);
+            return;
+        }
+        if !shown {
+            return;
+        }
+        let turn = win.bar_turn.get().wrapping_add(1);
+        win.bar_turn.set(turn);
+        let (weak, weak_win) = (Rc::downgrade(self), Rc::downgrade(win));
+        glib::timeout_add_local_once(Duration::from_millis(450), move || {
+            let (Some(app), Some(win)) = (weak.upgrade(), weak_win.upgrade()) else { return };
+            let busy = win.restart_banner.is_revealed() || win.doctor_banner.is_revealed() || menu_open(win.toolbar.upcast_ref());
+            if win.bar_turn.get() == turn && app.config.borrow().hide_top_bar && !busy {
+                win.toolbar.set_reveal_top_bars(false);
+            }
+        });
     }
 
     fn zoom(&self, scale: f64) {
@@ -1033,6 +1167,18 @@ fn watch_for_shutdown(app: &Rc<App>) {
     );
 }
 
+/// Whether a popover is open somewhere under `w`.
+fn menu_open(w: &gtk::Widget) -> bool {
+    let mut c = w.first_child();
+    while let Some(x) = c {
+        if (x.is::<gtk::Popover>() && x.is_visible()) || menu_open(&x) {
+            return true;
+        }
+        c = x.next_sibling();
+    }
+    false
+}
+
 fn add_action(app: &Rc<App>, window: &adw::ApplicationWindow, name: &str, f: impl Fn(&Rc<App>) + 'static) {
     let action = gio::SimpleAction::new(name, None);
     let weak = Rc::downgrade(app);
@@ -1052,6 +1198,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     pane::open_sandbox();
     let app = Rc::new(App {
         theme: RefCell::new(theme::Theme::default()),
+        menu_page: RefCell::new(None),
         gapp: gapp.clone(),
         windows: RefCell::new(Vec::new()),
         tabs: RefCell::new(Vec::new()),
@@ -1278,10 +1425,15 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .default_height(height)
         .content(&layers)
         .build();
+    window.add_css_class("codey-win");
 
     let win = Rc::new(Win {
         window: window.clone(),
         view: view.clone(),
+        tab_bar: tab_bar.clone(),
+        toolbar: toolbar.clone(),
+        header: header.clone(),
+        bar_turn: Cell::new(0),
         quiet_button: quiet_button.clone(),
         restart_banner: restart_banner.clone(),
         doctor_banner: doctor_banner.clone(),
@@ -1290,6 +1442,24 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         badges,
     });
     app.windows.borrow_mut().push(win.clone());
+    app.top_bar_mode(&win);
+    {
+        let motion = gtk::EventControllerMotion::new();
+        motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (weak, weak_win) = (Rc::downgrade(app), Rc::downgrade(&win));
+        motion.connect_motion(move |_, _, y| {
+            if let (Some(app), Some(win)) = (weak.upgrade(), weak_win.upgrade()) {
+                app.top_bar_pointer(&win, Some(y));
+            }
+        });
+        let (weak, weak_win) = (Rc::downgrade(app), Rc::downgrade(&win));
+        motion.connect_leave(move |_| {
+            if let (Some(app), Some(win)) = (weak.upgrade(), weak_win.upgrade()) {
+                app.top_bar_pointer(&win, None);
+            }
+        });
+        window.add_controller(motion);
+    }
 
     let weak = Rc::downgrade(app);
     doctor_banner.connect_button_clicked(move |_| {
@@ -1375,6 +1545,40 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
             app.toggle_panel(&t, float::Panel::Stage);
         }
     });
+    {
+        let menu = gio::Menu::new();
+        let colours = gio::Menu::new();
+        colours.append(Some("No colour"), Some("win.tab-color::none"));
+        for (name, _) in theme::TAB_COLOURS {
+            let label: String = name[..1].to_uppercase() + &name[1..];
+            colours.append(Some(&label), Some(&format!("win.tab-color::{name}")));
+        }
+        menu.append_section(Some("Colour"), &colours);
+        let glyph = gio::Menu::new();
+        glyph.append(Some("Glyph…"), Some("win.tab-glyph"));
+        menu.append_section(None, &glyph);
+        view.set_menu_model(Some(&menu));
+        let weak = Rc::downgrade(app);
+        view.connect_setup_menu(move |_, page| {
+            if let (Some(app), Some(page)) = (weak.upgrade(), page) {
+                *app.menu_page.borrow_mut() = Some(page.clone());
+            }
+        });
+        let action = gio::SimpleAction::new("tab-color", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(app);
+        action.connect_activate(move |_, param| {
+            let (Some(app), Some(name)) = (weak.upgrade(), param.and_then(|p| p.str().map(str::to_string))) else { return };
+            if let Some(tab) = app.menu_tab() {
+                app.set_tab_color(&tab, &name);
+            }
+        });
+        window.add_action(&action);
+        add_action(app, &window, "tab-glyph", |app| {
+            if let Some(tab) = app.menu_tab() {
+                app.ask_tab_glyph(&tab);
+            }
+        });
+    }
     add_action(app, &window, "toggle-plugins", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Plugins);

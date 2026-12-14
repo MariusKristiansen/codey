@@ -258,6 +258,20 @@ Your own themes are JSON files in `~/.config/codey/themes/` (the folder button b
 
 `palette` is the 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then their bright versions. `cursor` and `selection` are optional. Whatever a file leaves out or gets wrong comes from the default theme. Claude Code draws much of its screen in colours of its own, so with a light theme also pick a light theme in Claude Code (`/theme`).
 
+A theme can also shape the tabs and name the colour that marks things:
+
+```json
+{ "accent": "#ff8a4c", "tabs": { "style": "pill", "radius": 10, "height": 34 } }
+```
+
+`style` is `attached` (joined to the terminal, the default), `pill` or `underline`. **Settings → Terminal → Tabs** overrides the theme's style.
+
+**A tab's colour and glyph.** Right-click a tab to give it one of the theme's six colours, or a glyph: a character or two before its name, such as `★`, an emoji or a Nerd Font icon. Both are saved with the tab.
+
+**Opacity.** Settings → Terminal → Opacity makes the terminal's background see-through, down to 30 %; the top bar and the panels stay solid. Blur behind the window is the compositor's to add (in KDE, the Blur desktop effect).
+
+**Hide the top bar.** With this setting on, the top bar is hidden and slides over the terminal while the pointer is at the window's top edge. It stays while one of its menus is open.
+
 ## The stage
 
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.

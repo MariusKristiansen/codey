@@ -97,6 +97,48 @@ pub fn present(parent: &impl IsA<gtk::Widget>, app: &Rc<App>, config: Config, ap
         });
     }
     terminal.add(&theme_row);
+    let styles = ["From the theme", "Attached", "Pill", "Underline"];
+    let style_row = adw::ComboRow::builder().title("Tabs").subtitle("How the tabs are drawn").model(&gtk::StringList::new(&styles)).build();
+    style_row.set_selected(crate::theme::TAB_STYLES.iter().position(|s| *s == config.borrow().tab_style).map_or(0, |i| i as u32 + 1));
+    {
+        let config = config.clone();
+        let save = save.clone();
+        style_row.connect_selected_notify(move |r| {
+            config.borrow_mut().tab_style = match r.selected() {
+                0 => String::new(),
+                i => crate::theme::TAB_STYLES[(i as usize - 1).min(2)].to_string(),
+            };
+            save();
+        });
+    }
+    terminal.add(&style_row);
+    let opacity = adw::SpinRow::with_range(30.0, 100.0, 5.0);
+    opacity.set_title("Opacity");
+    opacity.set_subtitle("Of the terminal's background, in percent; below 100 the desktop shows through");
+    opacity.set_value((config.borrow().opacity() * 100.0).round());
+    {
+        let config = config.clone();
+        let save = save.clone();
+        opacity.connect_value_notify(move |r| {
+            config.borrow_mut().opacity = r.value() / 100.0;
+            save();
+        });
+    }
+    terminal.add(&opacity);
+    let hide_bar = adw::SwitchRow::builder()
+        .title("Hide the top bar")
+        .subtitle("It comes back while the pointer is at the window's top edge")
+        .active(config.borrow().hide_top_bar)
+        .build();
+    {
+        let config = config.clone();
+        let save = save.clone();
+        hide_bar.connect_active_notify(move |r| {
+            config.borrow_mut().hide_top_bar = r.is_active();
+            save();
+        });
+    }
+    terminal.add(&hide_bar);
     let scrollback = adw::SpinRow::with_range(1_000.0, 10_000_000.0, 1_000.0);
     scrollback.set_title("Scrollback lines");
     scrollback.set_value(config.borrow().scrollback_lines as f64);

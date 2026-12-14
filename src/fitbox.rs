@@ -37,6 +37,18 @@ pub fn first_by_css_name(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     None
 }
 
+/// Every widget under `w` with that CSS name, in tree order.
+pub fn all_by_css_name(w: &gtk::Widget, name: &str, out: &mut Vec<gtk::Widget>) {
+    let mut c = w.first_child();
+    while let Some(x) = c {
+        if x.css_name() == name {
+            out.push(x.clone());
+        }
+        all_by_css_name(&x, name, out);
+        c = x.next_sibling();
+    }
+}
+
 mod imp {
     use super::*;
 

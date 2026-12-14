@@ -20,6 +20,32 @@ pub struct Theme {
     /// The 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan,
     /// white, then their bright versions.
     pub palette: Vec<String>,
+    /// The colour of the line that marks things, such as the selected tab
+    /// in the underline style; blue from the palette when left out.
+    pub accent: Option<String>,
+    pub tabs: Tabs,
+}
+
+/// How the tabs are drawn.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Tabs {
+    /// "attached" (joined to the terminal), "pill" or "underline".
+    pub style: String,
+    /// Corner radius and height in pixels.
+    pub radius: u32,
+    pub height: u32,
+}
+
+pub const TAB_STYLES: [&str; 3] = ["attached", "pill", "underline"];
+
+/// The colours a tab can be given, by name, with their place in the palette.
+pub const TAB_COLOURS: [(&str, usize); 6] = [("red", 1), ("green", 2), ("yellow", 3), ("blue", 4), ("magenta", 5), ("cyan", 6)];
+
+impl Default for Tabs {
+    fn default() -> Self {
+        Tabs { style: TAB_STYLES[0].into(), radius: 8, height: 34 }
+    }
 }
 
 impl Default for Theme {
@@ -79,6 +105,8 @@ fn builtin((name, foreground, background, cursor, selection, palette): Raw) -> T
         cursor: some(cursor),
         selection: some(selection),
         palette: palette.iter().map(|c| c.to_string()).collect(),
+        accent: None,
+        tabs: Tabs::default(),
     }
 }
 
@@ -110,7 +138,17 @@ impl Theme {
         if theme.palette.len() != 16 || !theme.palette.iter().all(|c| is_colour(c)) {
             theme.palette = default.palette;
         }
+        theme.accent = theme.accent.filter(|c| is_colour(c));
+        if !TAB_STYLES.contains(&theme.tabs.style.as_str()) {
+            theme.tabs.style = default.tabs.style;
+        }
+        theme.tabs.radius = theme.tabs.radius.min(20);
+        theme.tabs.height = theme.tabs.height.clamp(24, 48);
         Ok(theme)
+    }
+
+    pub fn accent(&self) -> &str {
+        self.accent.as_deref().unwrap_or(&self.palette[4])
     }
 }
 
@@ -170,5 +208,9 @@ mod tests {
         assert_eq!(t.cursor, None);
         assert_eq!(Theme::parse(r#"{"name": "Night"}"#, "file").unwrap().name, "Night");
         assert!(Theme::parse("not json", "x").is_err());
+        let t = Theme::parse(r##"{"tabs": {"style": "round", "radius": 99, "height": 5}, "accent": "#ff8800"}"##, "t").unwrap();
+        assert_eq!((t.tabs.style.as_str(), t.tabs.radius, t.tabs.height), ("attached", 20, 24));
+        assert_eq!(t.accent(), "#ff8800");
+        assert_eq!(Theme::default().accent(), Theme::default().palette[4]);
     }
 }
