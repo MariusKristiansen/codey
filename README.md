@@ -241,7 +241,7 @@ The line at the bottom of the form is the command it will run. Commands without 
 
 ## Themes
 
-**Settings → Terminal → Theme** picks the terminal's colours, and the change shows at once in every tab: the Claude terminal, the terminal panel and the selected tab, which continues the terminal's background. Built in: codey (the default), Catppuccin Latte and Mocha, Dracula, Gruvbox Dark, Nord, Solarized Dark and Light, and Tokyo Night. The choice is `theme` in `~/.config/codey/config.json`.
+**Settings → Terminal → Theme** picks codey's colours, and the change shows at once in every tab: the Claude terminal, the terminal panel, the selected tab, and the stage and files panels with the code they show, highlighted in the theme's palette. The default theme, codey, leaves the panels and code to follow the system's light or dark. Pages shown on the stage keep their own colours. Built in: codey (the default), Catppuccin Latte and Mocha, Dracula, Gruvbox Dark, Nord, Solarized Dark and Light, and Tokyo Night. The choice is `theme` in `~/.config/codey/config.json`.
 
 Your own themes are JSON files in `~/.config/codey/themes/` (the folder button beside the list opens it). The file's name is the theme's name unless it has a `name`; one named like a built-in theme replaces it. Reopen Settings to see a new file in the list.
 

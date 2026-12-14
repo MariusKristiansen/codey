@@ -141,6 +141,15 @@ pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style
             .codey-tabs tab.codey-tab-{name}:selected {{ background-color: alpha({c}, 0.4); box-shadow: inset {line} {c}; }}\n"
         );
     }
+    if !theme.is_default() {
+        css += &format!(
+            ".codey-code-card {{ background-color: mix({bg}, {fg}, 0.06); border-color: alpha({fg}, 0.12); color: {fg}; }}\n\
+            .codey-code-head {{ border-bottom-color: alpha({fg}, 0.1); background-color: alpha({fg}, 0.03); }}\n\
+            .codey-code-range, .codey-code-more {{ color: mix({bg}, {fg}, 0.6); }}\n\
+            .codey-code-ln {{ color: mix({bg}, {fg}, 0.45); }}\n\
+            .codey-code-body {{ border-left-color: {accent}; background-color: alpha({accent}, 0.12); }}\n"
+        );
+    }
     if opacity < 1.0 {
         // VTE's own style gives the terminal an opaque background under the one it draws.
         css += "window.codey-win.background, vte-terminal { background-color: transparent; }\n\

@@ -400,6 +400,9 @@ impl App {
             let style = if theme::TAB_STYLES.contains(&config.tab_style.as_str()) { config.tab_style.clone() } else { theme.tabs.style.clone() };
             menu::theme_css(&display, &theme, &style, config.opacity());
         }
+        let themed = (!theme.is_default()).then_some(&theme);
+        let code = highlight::set_theme(themed);
+        float::set_page_theme(themed.map(|t| t.page_vars(true)).as_deref(), code.as_deref());
         *self.theme.borrow_mut() = theme;
     }
 

@@ -246,7 +246,7 @@ fn markdown_page(text: &str) -> String {
             e => out.push(e.clone()),
         }
     }
-    let mut html = format!("<!doctype html><meta charset=utf-8><style>{MARKDOWN_STYLE}\n{}</style>", crate::highlight::css());
+    let mut html = format!("<!doctype html><meta charset=utf-8><style>{MARKDOWN_STYLE}\n{}\n{}</style>", crate::highlight::css(), crate::highlight::page_css());
     pulldown_cmark::html::push_html(&mut html, out.into_iter());
     html
 }

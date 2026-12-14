@@ -147,6 +147,68 @@ impl Theme {
         Ok(theme)
     }
 
+    /// The built-in default, which leaves the panels and code to follow the
+    /// system's light or dark instead of the theme.
+    pub fn is_default(&self) -> bool {
+        *self == Theme::default()
+    }
+
+    pub fn is_light(&self) -> bool {
+        let (r, g, b) = rgb(&self.background);
+        (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 > 140
+    }
+
+    /// The colour variables of codey's own pages (stage, files, panel
+    /// headers), as a user style sheet that overrides the pages' own.
+    pub fn page_vars(&self, important: bool) -> String {
+        let (b, f, p) = (&self.background, &self.foreground, &self.palette);
+        let mix = |c: &str, pct: u32, with: &str| format!("color-mix(in srgb, {c} {pct}%, {with})");
+        let scheme = if self.is_light() { "light" } else { "dark" };
+        let vars = [
+            ("bg", b.clone()),
+            ("fg", f.clone()),
+            ("chrome", mix(b, 93, "black")),
+            ("dim", mix(f, 60, b)),
+            ("line", mix(f, 16, b)),
+            ("sel", mix(f, 12, b)),
+            ("field", mix(f, 6, b)),
+            ("card", mix(f, 5, b)),
+            ("code", mix(f, 7, b)),
+            ("accent", self.accent().to_string()),
+            ("ok", p[2].clone()),
+            ("add", p[2].clone()),
+            ("good", p[2].clone()),
+            ("del", p[1].clone()),
+            ("bad", p[1].clone()),
+            ("warn", p[3].clone()),
+            ("blue", p[4].clone()),
+            ("mod", p[4].clone()),
+            ("purple", p[5].clone()),
+            ("panel", mix(&p[4], 12, b)),
+            ("panel-line", mix(&p[4], 35, b)),
+            ("panel-dim", mix(&p[4], 50, f)),
+            ("queue", mix(&p[3], 15, b)),
+            ("overlay", mix(b, 95, "transparent")),
+            ("media", if self.is_light() { mix(b, 93, "black") } else { "#000".into() }),
+            ("add-bg", mix(&p[2], 13, "transparent")),
+            ("del-bg", mix(&p[1], 13, "transparent")),
+            ("hunk-bg", mix(&p[4], 12, "transparent")),
+            ("hit", mix(self.accent(), 16, "transparent")),
+            ("hb-bg", mix(f, 8, b)),
+            ("hb-fg", f.clone()),
+            ("hb-dim", mix(f, 60, b)),
+            ("hb-line", mix(f, 16, b)),
+            ("hb-hover", mix(f, 8, "transparent")),
+            ("hb-active", mix(f, 15, "transparent")),
+        ];
+        let bang = if important { " !important" } else { "" };
+        let mut css = String::from(":root {");
+        for (name, value) in vars {
+            css += &format!(" --{name}: {value}{bang};");
+        }
+        css + &format!(" color-scheme: {scheme}{bang}; }}\n")
+    }
+
     pub fn accent(&self) -> &str {
         self.accent.as_deref().unwrap_or(&self.palette[4])
     }
@@ -183,6 +245,12 @@ pub fn find(name: &str) -> Theme {
     all().into_iter().find(|t| t.name == name).unwrap_or_default()
 }
 
+/// The red, green and blue of a colour; black for what isn't one.
+pub fn rgb(colour: &str) -> (u8, u8, u8) {
+    let part = |v: f32| (v * 255.0).round() as u8;
+    gtk::gdk::RGBA::parse(colour).map_or((0, 0, 0), |c| (part(c.red()), part(c.green()), part(c.blue())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +280,9 @@ mod tests {
         assert_eq!((t.tabs.style.as_str(), t.tabs.radius, t.tabs.height), ("attached", 20, 24));
         assert_eq!(t.accent(), "#ff8800");
         assert_eq!(Theme::default().accent(), Theme::default().palette[4]);
+        assert!(Theme::default().is_default() && !t.is_default());
+        assert!(find("Solarized Light").is_light() && !find("Nord").is_light());
+        assert_eq!(rgb("#ff8000"), (255, 128, 0));
+        assert!(t.page_vars(true).contains("--accent: #ff8800 !important;"));
     }
 }

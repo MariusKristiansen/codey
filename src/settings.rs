@@ -80,7 +80,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, app: &Rc<App>, config: Config, ap
     terminal.add(&font_row);
     let themes: Vec<String> = crate::theme::all().into_iter().map(|t| t.name).collect();
     let names: Vec<&str> = themes.iter().map(String::as_str).collect();
-    let theme_row = adw::ComboRow::builder().title("Theme").subtitle("The terminal's colours").model(&gtk::StringList::new(&names)).build();
+    let theme_row = adw::ComboRow::builder().title("Theme").subtitle("Colours of the terminal, the panels and code").model(&gtk::StringList::new(&names)).build();
     theme_row.set_selected(themes.iter().position(|n| *n == config.borrow().theme).unwrap_or(0) as u32);
     let theme_folder = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open your themes folder").build();
     theme_folder.add_css_class("flat");
