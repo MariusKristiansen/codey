@@ -47,6 +47,12 @@ fn clear(b: &gtk::Box) {
     }
 }
 
+fn set_summary(label: &gtk::Label, text: &str, tone: Option<&str>) {
+    label.set_label(text);
+    label.set_visible(!text.is_empty());
+    set_tone(label, tone);
+}
+
 fn set_tone(w: &impl IsA<gtk::Widget>, tone: Option<&str>) {
     for t in ["good", "bad", "warn", "accent", "neutral"] {
         w.remove_css_class(&format!("tone-{t}"));
@@ -229,8 +235,7 @@ impl App {
                 clear(&p.picks);
                 clear(&p.body);
                 p.title.set_label("Plug-ins");
-                p.summary.set_label("No plug-in that is on has a panel.");
-                set_tone(&p.summary, None);
+                set_summary(&p.summary, "No plug-in that is on has a panel.", None);
             }
             *state.shown.borrow_mut() = None;
             return;
@@ -243,8 +248,7 @@ impl App {
             && let Some(p) = state.panel.borrow().as_ref()
         {
             clear(&p.body);
-            p.summary.set_label("Asking…");
-            set_tone(&p.summary, None);
+            set_summary(&p.summary, "Asking…", None);
         }
         let request = json!({ "request": "panel", "view": view, "cwd": tab.record.borrow().cwd });
         let roots = self.tab_roots(tab);
@@ -275,17 +279,15 @@ impl App {
         let answer = match answer {
             Ok(a) => a,
             Err(e) => {
-                p.summary.set_label(&format!("{name}: {e}"));
-                set_tone(&p.summary, Some("bad"));
+                set_summary(&p.summary, &format!("{name}: {e}"), Some("bad"));
+                *state.shown.borrow_mut() = None;
                 return;
             }
         };
         if state.shown.borrow().as_ref().is_some_and(|(n, v, a)| n == name && v == view && *a == answer) {
             return;
         }
-        p.summary.set_label(answer["summary"].as_str().unwrap_or_default());
-        p.summary.set_visible(!p.summary.label().is_empty());
-        set_tone(&p.summary, answer["tone"].as_str());
+        set_summary(&p.summary, answer["summary"].as_str().unwrap_or_default(), answer["tone"].as_str());
         clear(&p.body);
         for group in answer["groups"].as_array().into_iter().flatten() {
             let path = format!("{name}/{view}/{}", group["title"].as_str().unwrap_or_default());
