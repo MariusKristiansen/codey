@@ -275,7 +275,7 @@ fn plugin_row(p: &crate::plugin::Plugin, toggle: impl Fn(&str, bool) + 'static) 
 }
 
 fn plugins_page(app: &Rc<App>, config: &Rc<RefCell<Config>>, save: &Rc<dyn Fn()>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Plug-ins").icon_name("application-x-addon-symbolic").build();
+    let page = adw::PreferencesPage::builder().title("Plug-ins").icon_name("codey-plugins-symbolic").build();
     let group = adw::PreferencesGroup::builder()
         .title("Plug-ins")
         .description("Plug-ins make references like PROJ-123 or #45 clickable in the terminal, and show what a branch is about in the files panel. They run with your permissions.")

@@ -417,7 +417,7 @@ impl App {
                     float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
                     float::Panel::Terminal => ("codey-terminal-symbolic", "Terminal (Ctrl+`)"),
                     float::Panel::Secrets => ("codey-secrets-symbolic", "Secrets"),
-                    float::Panel::Plugins => ("application-x-addon-symbolic", "Plug-ins"),
+                    float::Panel::Plugins => ("codey-plugins-symbolic", "Plug-ins"),
                 };
                 let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
                 button.add_css_class("flat");
@@ -1570,6 +1570,7 @@ fn install_icons(display: &gdk::Display) {
         ("codey-stage-symbolic.svg", include_str!("../assets/icon/codey-stage-symbolic.svg")),
         ("codey-terminal-symbolic.svg", include_str!("../assets/icon/codey-terminal-symbolic.svg")),
         ("codey-secrets-symbolic.svg", include_str!("../assets/icon/codey-secrets-symbolic.svg")),
+        ("codey-plugins-symbolic.svg", include_str!("../assets/icon/codey-plugins-symbolic.svg")),
         ("codey-pin-symbolic.svg", include_str!("../assets/icon/codey-pin-symbolic.svg")),
         ("codey-pin-on-symbolic.svg", include_str!("../assets/icon/codey-pin-on-symbolic.svg")),
     ] {
