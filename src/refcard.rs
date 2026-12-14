@@ -72,10 +72,54 @@ impl App {
         });
     }
 
-    /// The `mcp-instructions` answer: lines from the plug-ins that are on.
+    /// The `mcp-instructions` answer: lines and tools from the plug-ins that are on.
     pub(crate) fn plugin_instructions(&self) -> serde_json::Value {
-        let lines: Vec<String> = self.plugins.borrow().iter().filter(|p| p.off.is_none()).filter_map(|p| p.instructions.clone()).collect();
-        serde_json::json!({ "ok": true, "lines": lines })
+        let plugins = self.plugins.borrow();
+        let on = || plugins.iter().filter(|p| p.off.is_none());
+        let lines: Vec<String> = on().filter_map(|p| p.instructions.clone()).collect();
+        let tools: Vec<Value> = on()
+            .flat_map(|p| {
+                p.tools.iter().map(|t| {
+                    json!({
+                        "name": plugin::tool_name(&p.runner.name, &t.name),
+                        "description": format!("{} (from the {} plug-in)", t.description, p.runner.name),
+                        "inputSchema": t.input,
+                    })
+                })
+            })
+            .collect();
+        json!({ "ok": true, "lines": lines, "tools": tools })
+    }
+
+    /// The `plugin-tool` request: runs a plug-in's tool for a session and
+    /// answers on `conn` when the plug-in has.
+    pub(crate) fn plugin_tool(self: &Rc<Self>, tab: &Tab, req: &Value, conn: &gio::SocketConnection) -> Option<Value> {
+        let name = req["name"].as_str().unwrap_or_default();
+        let found = self.plugins.borrow().iter().filter(|p| p.off.is_none()).find_map(|p| {
+            let tool = p.tools.iter().find(|t| plugin::tool_name(&p.runner.name, &t.name) == name)?;
+            Some((p.runner.clone(), tool.name.clone()))
+        });
+        let Some((runner, tool)) = found else {
+            return Some(json!({ "ok": false, "error": format!("no plug-in tool {name}: its plug-in is off or gone") }));
+        };
+        let request = json!({ "request": "tool", "tool": tool, "arguments": req["arguments"], "cwd": tab.record.borrow().cwd });
+        let roots = self.tab_roots(tab);
+        let conn = conn.clone();
+        glib::spawn_future_local(async move {
+            let answer = gio::spawn_blocking(move || {
+                let mut request = request;
+                request["context"] = plugin::context(&roots);
+                runner.call(&request)
+            })
+            .await
+            .unwrap_or_else(|_| Err("the plug-in call failed".into()));
+            let reply = match answer {
+                Ok(a) => json!({ "ok": true, "text": a["text"].as_str().map(str::to_string).unwrap_or_else(|| a.to_string()) }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            };
+            crate::pane::reply_later(conn, reply);
+        });
+        None
     }
 
     pub(crate) fn plugin_findings(&self) -> Vec<crate::doctor::Finding> {

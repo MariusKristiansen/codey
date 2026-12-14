@@ -306,6 +306,7 @@ impl App {
                 None
             }
             "secret-request" | "secret-check" => self.secret_ask(&tab, req, conn),
+            "plugin-tool" => self.plugin_tool(&tab, req, conn),
             "ask" => {
                 let question = req["question"].as_str().unwrap_or_default();
                 let options: Vec<(String, Option<String>)> = req["options"]

@@ -348,13 +348,16 @@ codey itself knows nothing about GitHub or Jira: both are plug-ins. A plug-in is
 
 | `request` | Also sent | Answer |
 |---|---|---|
-| `patterns` | | `{"patterns": [regex, …], "instructions": text}`: what its references look like (PCRE; asked once at start), and optionally a line added to the instructions of Claude sessions in codey, such as which forms of its references are clickable. New sessions get the lines of the plug-ins that are on |
+| `patterns` | | `{"patterns": [regex, …], "instructions": text}`: what its references look like (PCRE; asked once at start), and optionally a line added to the instructions of Claude sessions in codey, such as which forms of its references are clickable. New sessions get the lines of the plug-ins that are on. It can also carry `"tools": [{"name", "description", "input"}]`, tools for Claude sessions (see below) |
 | `lookup` | `ref`, `context` | `{"cards": [card, …]}`, more than one when a reference is ambiguous |
 | `related` | `ref` (another plug-in's card id), `context` | `{"items": [{"ref", "label", "state"}, …]}` |
 | `badge` | `repo`, `patterns` (its own) | `{"text", "ref", "refresh": seconds}`, or `{}` for none |
 | `work` | `repo`, `patterns`, `detail` | `{"cards": [card, …], "refresh": seconds}`: what the branch is about, for the files panel. `detail` is true when the user opened the details, so slow parts (check errors) can be left out otherwise |
+| `tool` | `tool`, `arguments`, `context`, `cwd` (the tab's folder) | `{"text": …}`: what the session gets back as the tool's result |
 
 `context` is `{"repos": [repo, …]}` for the tab, and a `repo` is `{"root", "branch", "remotes": {"origin": url, …}}`. A card is `{"kind", "id", "title", "state": {"label", "tone"}, "facts": [[label, value], …], "links": [{"label", "url"}], "refs": [reference, …], "branches": [branch, …], "note"}`. `tone` is `good`, `bad`, `warn`, `accent` or `neutral`. `branches` are the branch names, or parts of them, that mean someone is working on it. `note` is the line **Add to prompt** pastes: keep it short, such as the reference and title, since Claude can look up the rest. Cards from `work` can also have `short` (the chip's text, like `#1045`), `chip` (`[{"text", "tone"}]`, shown after the state), `checks` (`[{"name", "tone", "detail", "url", "note", "lines": [{"text", "path", "line"}]}]`) and `comments` (`[{"path", "line", "body", "author", "when", "note"}]`), paths relative to the repository. codey also scans `title` and `branches` with every plug-in's patterns for the Mentions row, so plug-ins needn't know about each other.
+
+**Tools for Claude.** A plug-in that lists `tools` in its `patterns` answer gives them to the Claude sessions in codey, next to `show` and `ask`: `name` is letters, digits and `_`, `input` is the JSON Schema of the arguments (none when left out), and a session sees the tool as `<plug-in>_<name>`. A call reaches the plug-in as a `tool` request and is cut off after the plug-in's `timeout`. A session gets the tools of the plug-ins that are on when it starts; turning a plug-in off stops its tools for running sessions too. Settings → Plug-ins lists each plug-in's tools.
 
 ## The terminal panel
 

@@ -257,6 +257,10 @@ fn plugin_row(p: &crate::plugin::Plugin, toggle: impl Fn(&str, bool) + 'static) 
     if let Some(text) = &p.instructions {
         row.add_row(&detail("Tells Claude sessions", text));
     }
+    if !p.tools.is_empty() {
+        let names: Vec<String> = p.tools.iter().map(|t| crate::plugin::tool_name(&p.runner.name, &t.name)).collect();
+        row.add_row(&detail("Gives Claude sessions these tools", &names.join("\n")));
+    }
     let folder = detail(p.runner.source(), &crate::shell::tilde(&p.runner.dir().to_string_lossy()));
     let open = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open the folder").build();
     open.add_css_class("flat");
