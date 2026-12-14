@@ -57,11 +57,65 @@ pub struct Found {
     pub disabled: bool,
 }
 
-/// What a plug-in's `patterns` answer gives: its reference patterns and an
-/// optional line for the instructions of Claude sessions in codey.
+/// What a plug-in's `patterns` answer gives: its reference patterns, an
+/// optional line for the instructions of Claude sessions in codey, and the
+/// tools it offers those sessions.
 pub struct Probe {
     pub patterns: Vec<String>,
     pub instructions: Option<String>,
+    pub tools: Vec<Tool>,
+    pub panel: Option<PanelSpec>,
+}
+
+/// A plug-in's panel: its title and the views it can be asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelSpec {
+    pub title: String,
+    pub views: Vec<String>,
+}
+
+impl PanelSpec {
+    fn parse(answer: &Value, name: &str) -> Option<PanelSpec> {
+        let panel = answer["panel"].as_object()?;
+        Some(PanelSpec {
+            title: panel.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or(name).to_string(),
+            views: panel.get("views").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
+        })
+    }
+}
+
+/// A tool a plug-in offers Claude sessions, through `codey mcp`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    pub input: Value,
+}
+
+impl Tool {
+    /// The tools in a `patterns` answer; ones without a usable name are dropped.
+    fn parse(answer: &Value) -> Vec<Tool> {
+        let mut tools: Vec<Tool> = Vec::new();
+        for t in answer["tools"].as_array().into_iter().flatten() {
+            let name = t["name"].as_str().unwrap_or_default();
+            let usable = !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !usable || tools.iter().any(|o| o.name == name) {
+                continue;
+            }
+            tools.push(Tool {
+                name: name.to_string(),
+                description: t["description"].as_str().unwrap_or_default().to_string(),
+                input: if t["input"].is_object() { t["input"].clone() } else { json!({ "type": "object", "properties": {} }) },
+            });
+        }
+        tools
+    }
+}
+
+/// A plug-in tool's name as sessions see it: `<plug-in>_<tool>`.
+pub fn tool_name(plugin: &str, tool: &str) -> String {
+    let plugin: String = plugin.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("{plugin}_{tool}")
 }
 
 pub struct Plugin {
@@ -69,6 +123,8 @@ pub struct Plugin {
     pub requires: Vec<String>,
     pub patterns: Vec<String>,
     pub instructions: Option<String>,
+    pub tools: Vec<Tool>,
+    pub panel: Option<PanelSpec>,
     regexes: Vec<onig::Regex>,
     pub off: Option<String>,
     pub disabled: bool,
@@ -216,6 +272,8 @@ fn check(runner: &Runner, requires: &[Vec<String>]) -> Result<Probe, String> {
             .map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect())
             .unwrap_or_default(),
         instructions: answer["instructions"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from),
+        tools: Tool::parse(&answer),
+        panel: PanelSpec::parse(&answer, &runner.name),
     })
 }
 
@@ -255,9 +313,9 @@ pub fn find_all(turned_off: &[String]) -> Vec<Found> {
 
 impl Plugin {
     pub fn compile(found: Found) -> Plugin {
-        let (patterns, instructions, off) = match found.state {
-            Ok(p) => (p.patterns, p.instructions, None),
-            Err(e) => (vec![], None, Some(e)),
+        let (patterns, instructions, tools, panel, off) = match found.state {
+            Ok(p) => (p.patterns, p.instructions, p.tools, p.panel, None),
+            Err(e) => (vec![], None, vec![], None, Some(e)),
         };
         let mut regexes = Vec::new();
         let mut good = Vec::new();
@@ -270,7 +328,7 @@ impl Plugin {
                 Err(e) => eprintln!("codey: plug-in {}: bad pattern {p}: {e}", found.runner.name),
             }
         }
-        Plugin { runner: found.runner, requires: found.requires, patterns: good, instructions, regexes, off, disabled: found.disabled }
+        Plugin { runner: found.runner, requires: found.requires, patterns: good, instructions, tools, panel, regexes, off, disabled: found.disabled }
     }
 
     /// Whether `text` as a whole is one of this plug-in's references.
@@ -349,11 +407,25 @@ mod tests {
     }
 
     #[test]
+    fn tools_need_a_plain_name() {
+        let tools = Tool::parse(&json!({"tools": [
+            {"name": "health", "description": "d", "input": {"type": "object", "properties": {"env": {"type": "string"}}}},
+            {"name": "bad name"},
+            {"name": "health"},
+            {"name": "pod"},
+        ]}));
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["health", "pod"]);
+        assert_eq!(tools[1].input, json!({"type": "object", "properties": {}}));
+        assert_eq!(tool_name("my-plugin", "health"), "my_plugin_health");
+    }
+
+    #[test]
     fn claims_whole_text() {
         let p = Plugin::compile(Found {
             runner: Runner { name: "t".into(), description: String::new(), dir: PathBuf::new(), run: vec![], timeout: Duration::from_secs(1) },
             requires: vec![],
-            state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None }),
+            state: Ok(Probe { patterns: vec![r"\bDUT-[0-9]+\b".into(), r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b".into()], instructions: None, tools: vec![], panel: None }),
             disabled: false,
         });
         assert!(p.claims("DUT-12"));

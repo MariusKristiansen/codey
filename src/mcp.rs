@@ -16,21 +16,31 @@ fn user_name() -> String {
         .unwrap_or_else(|| "the user".into())
 }
 
-/// Lines the plug-ins add to the instructions, from the running codey; it
-/// answers once its plug-ins are loaded, so this waits a few seconds at most.
-fn plugin_lines() -> Vec<String> {
-    use std::io::{BufRead, BufReader, Write};
-    let Ok(mut stream) = crate::ipc::connect() else { return Vec::new() };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(8)));
-    if stream.write_all(b"{\"cmd\":\"mcp-instructions\"}\n").is_err() {
-        return Vec::new();
-    }
-    let mut reply = String::new();
-    let _ = BufReader::new(stream).read_line(&mut reply);
-    serde_json::from_str::<Value>(&reply)
-        .ok()
-        .and_then(|v| v["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()))
-        .unwrap_or_default()
+/// What the plug-ins add to a session: lines for the instructions and tools.
+struct PluginParts {
+    lines: Vec<String>,
+    tools: Vec<Value>,
+}
+
+/// Asked once from the running codey; it answers once its plug-ins are
+/// loaded, so this waits a few seconds at most.
+fn plugin_parts() -> &'static PluginParts {
+    static PARTS: std::sync::OnceLock<PluginParts> = std::sync::OnceLock::new();
+    PARTS.get_or_init(|| {
+        use std::io::{BufRead, BufReader, Write};
+        let mut parts = PluginParts { lines: Vec::new(), tools: Vec::new() };
+        let Ok(mut stream) = crate::ipc::connect() else { return parts };
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(8)));
+        if stream.write_all(b"{\"cmd\":\"mcp-instructions\"}\n").is_err() {
+            return parts;
+        }
+        let mut reply = String::new();
+        let _ = BufReader::new(stream).read_line(&mut reply);
+        let Ok(reply) = serde_json::from_str::<Value>(&reply) else { return parts };
+        parts.lines = reply["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect();
+        parts.tools = reply["tools"].as_array().cloned().unwrap_or_default();
+        parts
+    })
 }
 
 fn instructions(plugin_lines: &[String]) -> String {
@@ -290,6 +300,17 @@ fn call(name: &str, args: &Value, key: &str, in_flight: &InFlight) -> Result<Str
             }
             Ok(format!("{summary}\n\nAs JSON: {result}"))
         }
+        _ if plugin_parts().tools.iter().any(|t| t["name"] == name) => {
+            let stream = ipc::connect()?;
+            if let Ok(clone) = stream.try_clone() {
+                in_flight.lock().map_err(|e| e.to_string())?.insert(key.to_string(), clone);
+            }
+            let reply = ipc::request_on(stream, json!({ "cmd": "plugin-tool", "name": name, "arguments": args }));
+            if let Ok(mut map) = in_flight.lock() {
+                map.remove(key);
+            }
+            Ok(reply?["text"].as_str().unwrap_or_default().to_string())
+        }
         _ => Err(format!("unknown tool {name}")),
     }
 }
@@ -333,13 +354,20 @@ pub fn serve() {
                     json!({
                         "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                         "capabilities": { "tools": {} },
-                        "instructions": instructions(&plugin_lines()),
+                        "instructions": instructions(&plugin_parts().lines),
                         "serverInfo": { "name": "codey", "version": env!("CARGO_PKG_VERSION") }
                     }),
                 ),
             ),
             "ping" => write(&out, &respond(&id, json!({}))),
-            "tools/list" => write(&out, &respond(&id, json!({ "tools": tools() }))),
+            "tools/list" => {
+                let mut all = tools();
+                if let Some(list) = all.as_array_mut() {
+                    let own: Vec<String> = list.iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+                    list.extend(plugin_parts().tools.iter().filter(|t| t["name"].as_str().is_some_and(|n| !own.iter().any(|o| o == n))).cloned());
+                }
+                write(&out, &respond(&id, json!({ "tools": all })))
+            }
             "tools/call" => {
                 let out = out.clone();
                 let in_flight = in_flight.clone();

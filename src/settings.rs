@@ -257,6 +257,13 @@ fn plugin_row(p: &crate::plugin::Plugin, toggle: impl Fn(&str, bool) + 'static) 
     if let Some(text) = &p.instructions {
         row.add_row(&detail("Tells Claude sessions", text));
     }
+    if !p.tools.is_empty() {
+        let names: Vec<String> = p.tools.iter().map(|t| crate::plugin::tool_name(&p.runner.name, &t.name)).collect();
+        row.add_row(&detail("Gives Claude sessions these tools", &names.join("\n")));
+    }
+    if let Some(panel) = &p.panel {
+        row.add_row(&detail("Has a panel", &panel.title));
+    }
     let folder = detail(p.runner.source(), &crate::shell::tilde(&p.runner.dir().to_string_lossy()));
     let open = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Open the folder").build();
     open.add_css_class("flat");
@@ -268,7 +275,7 @@ fn plugin_row(p: &crate::plugin::Plugin, toggle: impl Fn(&str, bool) + 'static) 
 }
 
 fn plugins_page(app: &Rc<App>, config: &Rc<RefCell<Config>>, save: &Rc<dyn Fn()>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder().title("Plug-ins").icon_name("application-x-addon-symbolic").build();
+    let page = adw::PreferencesPage::builder().title("Plug-ins").icon_name("codey-plugins-symbolic").build();
     let group = adw::PreferencesGroup::builder()
         .title("Plug-ins")
         .description("Plug-ins make references like PROJ-123 or #45 clickable in the terminal, and show what a branch is about in the files panel. They run with your permissions.")
