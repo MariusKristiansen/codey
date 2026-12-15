@@ -95,7 +95,6 @@ dependencies = [
  "gtk4",
  "libadwaita",
  "libc",
- "libpanel",
  "minisign-verify",
  "onig",
  "pulldown-cmark",
@@ -594,37 +593,6 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
-
-[[package]]
-name = "libpanel"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1360c114632a4e00fb69e37967d6c69a95fd32510d42d7ba2ae6cdac8f0bc127"
-dependencies = [
- "futures-core",
- "gdk4",
- "gio",
- "glib",
- "gtk4",
- "libadwaita",
- "libc",
- "libpanel-sys",
-]
-
-[[package]]
-name = "libpanel-sys"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47925d44bdffd81921f7e992062a43b0bb8e5c74533c8f1421c3510242a01b29"
-dependencies = [
- "gio-sys",
- "glib-sys",
- "gobject-sys",
- "gtk4-sys",
- "libadwaita-sys",
- "libc",
- "system-deps 7.0.8",
-]
 
 [[package]]
 name = "memchr"

@@ -80,6 +80,7 @@ button { font: inherit; }
   <button class="hb-btn" id="noteBtn" disabled title="Mark a region and send a note to Claude">Mark</button>
   <button class="hb-btn" id="cmpBtn" disabled title="Compare this image with another one">Compare</button>
   <span class="hb-sep"></span>
+  <button class="hb-btn icon i-pin" id="pinBtn" title="Pin the stage next to the terminal"></button>
   <button class="hb-btn icon i-close" id="closeBtn" title="Close the stage"></button>
 </header>
 <div class="stage" id="stage"><div class="empty">Nothing shown yet. Claude puts renders here with <code>codey show</code>.</div></div>
@@ -348,10 +349,15 @@ button { font: inherit; }
 
   $('sendNow').addEventListener('click', () => post({ type: 'flush' }));
 
+  $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
   $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
 
   window.codey = {
-    mode() {},
+    mode(m) {
+      const pinned = m === 'pinned';
+      $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the stage next to the terminal';
+      $('pinBtn').classList.toggle('on', pinned);
+    },
     usage(text) { $('brand').title = `The stage: Claude shows its work here. ${text}`; },
     queued(n, why) {
       $('queue').hidden = n === 0;

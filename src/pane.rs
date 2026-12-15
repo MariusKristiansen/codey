@@ -2,7 +2,6 @@ use crate::float::Panel;
 use crate::stage::{self, Entry, Note, Region, Store};
 use crate::{App, Tab, ipc};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -174,7 +173,7 @@ impl App {
                             self.monitor(&tab, &entry);
                         }
                         self.js(&tab, &format!("codey.add({})", entry.to_js()));
-                        if !self.panel_visible(&tab, Panel::Stage) && !tab.record.borrow().quiet {
+                        if !self.docked(&tab) && !tab.record.borrow().quiet {
                             match req["present"].as_str().unwrap_or("toast") {
                                 "quiet" => {}
                                 "popup" => self.open_popup(&tab, false),
@@ -298,7 +297,9 @@ impl App {
                         app.pending_sorts.borrow_mut().remove(&id);
                     }
                 });
-                self.open_popup(&tab, true);
+                if !self.docked(&tab) {
+                    self.open_popup(&tab, true);
+                }
                 if !self.is_selected(&tab) {
                     tab.page.set_needs_attention(true);
                 }
@@ -362,7 +363,9 @@ impl App {
                         json!({ "id": id, "question": question, "options": js_options, "about": req["about"] })
                     ),
                 );
-                self.open_popup(&tab, true);
+                if !self.docked(&tab) {
+                    self.open_popup(&tab, true);
+                }
                 if !self.is_selected(&tab) {
                     tab.page.set_needs_attention(true);
                 }
@@ -435,7 +438,7 @@ impl App {
                 };
                 let conn = conn.clone();
                 let tries = std::cell::Cell::new(0);
-                glib::timeout_add_local(std::time::Duration::from_millis(16), move || match render_shot(win.window.upcast_ref(), &path) {
+                glib::timeout_add_local(std::time::Duration::from_millis(16), move || match render_shot(&win.window, &path) {
                     Err(e) if e.starts_with("nothing to render") && tries.replace(tries.get() + 1) < 60 => glib::ControlFlow::Continue,
                     res => {
                         reply_later(conn.clone(), match res {
@@ -878,7 +881,13 @@ impl App {
                     tab,
                     &format!("codey.usage({})", Value::String(self.usage_text())),
                 );
-                let mode = if self.panel_visible(tab, Panel::Stage) { "pinned" } else { "hidden" };
+                let mode = if self.docked(tab) {
+                    "pinned"
+                } else if tab.popup.borrow().is_some() {
+                    "floating"
+                } else {
+                    "hidden"
+                };
                 run_js(tab, &format!("codey.mode('{mode}')"));
                 let entries: Vec<Value> = tab
                     .store
@@ -930,8 +939,19 @@ impl App {
             }
             "thumb" => self.make_thumb(tab, msg),
             "flush" => self.send_notes(tab, !tab.prompt_dirty.get()),
+            "pin" => {
+                if self.docked(tab) {
+                    self.unpin(tab);
+                } else {
+                    self.show_pane(tab, Panel::Stage);
+                }
+            }
             "close" => {
-                self.panel_chrome(tab, Panel::Stage, "close");
+                if self.docked(tab) {
+                    self.unpin(tab);
+                } else {
+                    self.close_popup(tab);
+                }
             }
             "error" => {
                 let text = msg["message"].as_str().unwrap_or_default().to_string();
