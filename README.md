@@ -361,6 +361,8 @@ Pull requests and issues mentioned in a terminal are clickable: `DUT-1751`, `#10
 - **Being worked on in:** the tabs whose branch is the PR's branch or contains the issue key. Click to go there.
 - **Buttons:** open it in GitHub or Jira, or **Add to prompt**, which pastes a one-line summary into Claude's prompt without sending it.
 
+Other links in a terminal (`http://`, `https://` and `file://`, and the hyperlinks programs print with OSC 8) open in the default browser with a click, in the session and in the terminal panel; a link a plug-in knows (a GitHub pull request's address) opens its card instead. A link ends before a space, a quote or a bracket, keeps a pair of parentheses of its own (as in Wikipedia's addresses), leaves out a full stop or comma after it, and still works when it wraps onto the next line. As with references, a plain click opens it; dragging selects text and Shift or Ctrl with a click doesn't open anything.
+
 A bare `#1045` is looked up in the tab's GitHub repositories (the tab's folder and the repositories the files panel shows). A tab's own references show after its name in the tab bar and as buttons in the header: its branch's Jira key, and its open PR with ✓, ✗ or ● for passed, failed or running checks. Badges are refreshed per repository and branch, every 2 minutes for an open PR, every 30 seconds while its checks run, and three times less often for repositories no selected tab has.
 
 ### Plug-ins
