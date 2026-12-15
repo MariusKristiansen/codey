@@ -1,6 +1,5 @@
 use crate::{App, claude, search, state};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gio, glib};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -35,6 +34,21 @@ headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding
 headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: linear-gradient(alpha(black, 0.08), alpha(black, 0.08)); }
 .codey-side { background-color: @headerbar_bg_color; }
 .codey-side-end { border-left: 1px solid alpha(currentColor, 0.14); padding: 0 6px 0 0; }
+.codey-tabs { background: none; box-shadow: none; padding: 0; margin: 0; }
+.codey-tabs > revealer > box { padding: 0 6px; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
+.codey-tabs tabbox { padding: 0; min-height: 0; }
+.codey-tabs tabbox > separator { opacity: 0; }
+.codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
+.codey-tabs tab { min-height: 34px; min-width: 150px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
+.codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
+.codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected { opacity: 1; background-color: #282c34; border-color: alpha(currentColor, 0.22); }
+.codey-session-group > tabbar { background-color: @headerbar_bg_color; box-shadow: inset 0 -1px alpha(currentColor, 0.14); }
+.codey-dock { background-color: @window_bg_color; }
+.codey-dock-tabs { padding: 5px 6px 0 6px; background-color: @headerbar_bg_color; box-shadow: inset 0 -1px alpha(currentColor, 0.14); }
+.codey-dock-tab { padding: 5px 12px; border-radius: 7px 7px 0 0; color: alpha(currentColor, 0.6); }
+.codey-dock-tab:hover { background-color: alpha(currentColor, 0.06); color: alpha(currentColor, 0.85); }
+.codey-dock-tab.active { color: currentColor; background-color: alpha(currentColor, 0.1); box-shadow: inset 0 -2px @accent_color; }
+.codey-drop-zone { background-color: alpha(@accent_bg_color, 0.22); border: 2px solid @accent_bg_color; border-radius: 8px; }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 .codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
@@ -597,7 +611,7 @@ pub fn tab_list(app: &std::rc::Rc<crate::App>) -> gtk::MenuButton {
                 let row = session_row(&tab.page.title(), &folder);
                 decorate_tab_row(
                     &row,
-                    tab_status(page.is_busy(), page.needs_attention()),
+                    tab_status(page.is_loading(), page.needs_attention()),
                     selected.as_ref().is_some_and(|t| std::rc::Rc::ptr_eq(t, &tab)),
                 );
                 let weak = std::rc::Rc::downgrade(&app);

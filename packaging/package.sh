@@ -40,7 +40,7 @@ Maintainer: codey <https://github.com/rlunder/codey/issues>
 Homepage: https://github.com/rlunder/codey
 Section: x11
 Priority: optional
-Depends: libc6 (>= 2.41), libgtk-4-1 (>= 4.18), libadwaita-1-0 (>= 1.6), libvte-2.91-gtk4-0 (>= 0.76), libwebkitgtk-6.0-4 (>= 2.48), libpanel-1-1 (>= 1.8), curl
+Depends: libc6 (>= 2.41), libgtk-4-1 (>= 4.18), libadwaita-1-0 (>= 1.6), libvte-2.91-gtk4-0 (>= 0.76), libwebkitgtk-6.0-4 (>= 2.48), curl
 Recommends: git
 Suggests: ffmpeg, gh
 Description: A terminal made for Claude Code
@@ -59,7 +59,7 @@ Summary: A terminal made for Claude Code
 License: MIT
 URL: https://github.com/rlunder/codey
 AutoReqProv: no
-Requires: glibc >= 2.41, gtk4 >= 4.18, libadwaita >= 1.6, vte291-gtk4 >= 0.76, webkitgtk6.0 >= 2.48, libpanel >= 1.8, curl
+Requires: glibc >= 2.41, gtk4 >= 4.18, libadwaita >= 1.6, vte291-gtk4 >= 0.76, webkitgtk6.0 >= 2.48, curl
 Recommends: git
 
 %description

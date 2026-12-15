@@ -2,7 +2,6 @@ use crate::float::Panel;
 use crate::stage::{self, Entry, Note, Region, Store};
 use crate::{App, Tab, ipc};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

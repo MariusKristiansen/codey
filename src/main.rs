@@ -37,7 +37,7 @@ mod state;
 mod work;
 
 use adw::prelude::*;
-use panel::prelude::*;
+use dock::SessionPage;
 use gtk::{gdk, gio, glib};
 use state::{Config, Saved, TabRecord};
 use std::cell::{Cell, RefCell};
@@ -58,7 +58,7 @@ fn app_id() -> String {
 
 struct Tab {
     uid: String,
-    page: dock::Page,
+    page: adw::TabPage,
     term: vte::Terminal,
     pid: Cell<i32>,
     running: Cell<bool>,
@@ -98,7 +98,7 @@ struct Tab {
 /// One codey window: sessions in the center, panels docked around them; the
 /// sessions themselves live in `App::tabs`.
 struct Win {
-    window: panel::DocumentWorkspace,
+    window: adw::ApplicationWindow,
     docked: dock::Docked,
     panel_buttons: Vec<(float::Panel, gtk::Button)>,
     saved_places: RefCell<Vec<state::PanelPlace>>,
@@ -120,7 +120,8 @@ struct App {
     tabs: RefCell<Vec<Rc<Tab>>>,
     config: RefCell<Config>,
     theme: RefCell<theme::Theme>,
-    /// The page the tab bar's menu is open on.
+    /// The page a tab bar's menu is open on.
+    menu_page: RefCell<Option<adw::TabPage>>,
     quitting: Cell<bool>,
     shutting_down: Cell<bool>,
     restoring: Cell<bool>,
@@ -184,7 +185,7 @@ fn title_for(record: &TabRecord) -> String {
 }
 
 impl App {
-    fn tab_for_page(&self, page: &panel::Widget) -> Option<Rc<Tab>> {
+    fn tab_for_page(&self, page: &adw::TabPage) -> Option<Rc<Tab>> {
         self.tabs.borrow().iter().find(|t| &t.page == page).cloned()
     }
 
@@ -202,8 +203,8 @@ impl App {
             .or_else(|| wins.first().cloned())
     }
 
-    fn win_of(&self, page: &panel::Widget) -> Option<Rc<Win>> {
-        self.win_of_widget(page)
+    fn win_of(&self, page: &adw::TabPage) -> Option<Rc<Win>> {
+        self.win_of_widget(&page.child())
     }
 
     fn is_selected(&self, tab: &Tab) -> bool {
@@ -409,20 +410,26 @@ impl App {
         }
     }
 
-    /// The session's own items in its frame's menu: its colour and glyph.
-    fn tab_menu(uid: &str) -> gio::Menu {
+    /// The tab's menu: its colour and glyph.
+    pub(crate) fn tab_menu() -> gio::Menu {
         let menu = gio::Menu::new();
         let colours = gio::Menu::new();
-        colours.append(Some("No colour"), Some(&format!("win.tab-color::{uid} none")));
+        colours.append(Some("No colour"), Some("win.tab-color::none"));
         for (name, _) in theme::TAB_COLOURS {
             let label: String = name[..1].to_uppercase() + &name[1..];
-            colours.append(Some(&label), Some(&format!("win.tab-color::{uid} {name}")));
+            colours.append(Some(&label), Some(&format!("win.tab-color::{name}")));
         }
         menu.append_section(Some("Colour"), &colours);
         let glyph = gio::Menu::new();
-        glyph.append(Some("Glyph…"), Some(&format!("win.tab-glyph::{uid}")));
+        glyph.append(Some("Glyph…"), Some("win.tab-glyph"));
         menu.append_section(None, &glyph);
         menu
+    }
+
+    /// The tab its bar's menu was opened on, or else the selected one.
+    fn menu_tab(&self) -> Option<Rc<Tab>> {
+        let page = self.menu_page.borrow().clone();
+        page.and_then(|p| self.tab_for_page(&p)).or_else(|| self.current_tab())
     }
 
     fn set_tab_color(&self, tab: &Tab, name: &str) {
@@ -484,16 +491,14 @@ impl App {
         let gaps = gapview::GapView::new(&scrolled, &term);
         gaps.set_gaps(self.config.borrow().inline_gaps);
         let overlay = gtk::Overlay::builder().child(&gaps).hexpand(true).vexpand(true).build();
-        let page = dock::Page::new(&overlay);
+        let page = self.add_session(win, &overlay, record.place);
         page.set_title(&title_for(&record));
         page.set_icon(self.tab_dot(&record).as_ref());
         page.set_tooltip(&record.cwd);
-        let place = record.place;
 
         let seq = self.tab_seq.get() + 1;
         self.tab_seq.set(seq);
         let uid = format!("{}-{seq}", std::process::id());
-        page.set_menu_model(Some(&Self::tab_menu(&uid)));
         let tab = Rc::new(Tab {
             uid,
             page: page.clone(),
@@ -580,8 +585,6 @@ impl App {
             });
             tab.term.add_controller(click);
         }
-        self.add_session(win, &tab.page, place);
-        self.watch_session(&tab);
         self.diff_refresh(&tab);
         self.spawn(&tab);
 
@@ -954,7 +957,7 @@ impl App {
     }
 
     /// A tab's page was closed: stop its claude and drop it.
-    fn forget_tab(self: &Rc<Self>, page: &panel::Widget) {
+    fn forget_tab(self: &Rc<Self>, page: &adw::TabPage) {
         let closed: Vec<Rc<Tab>> = self.tabs.borrow().iter().filter(|t| &t.page == page).cloned().collect();
         for tab in &closed {
             let pid = tab.pid.get();
@@ -1148,6 +1151,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
         quitting: Cell::new(false),
         shutting_down: Cell::new(false),
         restoring: Cell::new(true),
+        menu_page: RefCell::new(None),
         last_saved: RefCell::new(Saved::default()),
         font_scale: Cell::new(1.0),
         stage_uri: pane::install_stage_page(),
@@ -1308,16 +1312,13 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .build();
 
     let (width, height) = size.unwrap_or((1200, 800));
-    let ws: panel::DocumentWorkspace = glib::Object::builder()
-        .property("application", &app.gapp)
-        .property("title", "codey")
-        .property("default-width", width)
-        .property("default-height", height)
+    let window = adw::ApplicationWindow::builder()
+        .application(&app.gapp)
+        .title("codey")
+        .default_width(width)
+        .default_height(height)
         .build();
-    let docked = dock::Docked::new(&ws);
-    let window: adw::ApplicationWindow = ws.clone().upcast();
-    let inner = window.content().expect("the workspace has its content");
-    window.set_content(None::<&gtk::Widget>);
+    let docked = dock::Docked::new();
     let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
     strip.add_css_class("codey-panel-strip");
     let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL
@@ -1331,8 +1332,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         })
         .collect();
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    inner.set_hexpand(true);
-    body.append(&inner);
+    body.append(&docked.root);
     body.append(&strip);
     let pointer = cursor::Pointer::new();
     let toolbar = adw::ToolbarView::new();
@@ -1356,7 +1356,7 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     window.add_css_class("codey-win");
 
     let win = Rc::new(Win {
-        window: ws.clone(),
+        window: window.clone(),
         docked,
         panel_buttons: panel_buttons.clone(),
         saved_places: RefCell::new(Vec::new()),
@@ -1494,23 +1494,17 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         let action = gio::SimpleAction::new("tab-color", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(app);
         action.connect_activate(move |_, param| {
-            let (Some(app), Some(param)) = (weak.upgrade(), param.and_then(|p| p.str().map(str::to_string))) else { return };
-            if let Some((uid, name)) = param.split_once(' ')
-                && let Some(tab) = app.tab_by_uid(uid)
-            {
-                app.set_tab_color(&tab, name);
+            let (Some(app), Some(name)) = (weak.upgrade(), param.and_then(|p| p.str().map(str::to_string))) else { return };
+            if let Some(tab) = app.menu_tab() {
+                app.set_tab_color(&tab, &name);
             }
         });
         window.add_action(&action);
-        let action = gio::SimpleAction::new("tab-glyph", Some(glib::VariantTy::STRING));
-        let weak = Rc::downgrade(app);
-        action.connect_activate(move |_, param| {
-            let (Some(app), Some(uid)) = (weak.upgrade(), param.and_then(|p| p.str().map(str::to_string))) else { return };
-            if let Some(tab) = app.tab_by_uid(&uid) {
+        add_action(app, &window, "tab-glyph", |app| {
+            if let Some(tab) = app.menu_tab() {
                 app.ask_tab_glyph(&tab);
             }
         });
-        window.add_action(&action);
     }
     add_action(app, &window, "toggle-plugins", |app| {
         if let Some(t) = app.current_tab() {
@@ -1938,4 +1932,36 @@ mod tests {
         assert!(session_dir("missing", Some(&a)).is_err());
         std::fs::remove_dir_all(&base).unwrap();
     }
+}
+
+/// Whether a point in the tab bar is on a tab, but not on its close button.
+fn on_tab(bar: &gtk::Widget, x: f64, y: f64) -> bool {
+    let mut w = bar.pick(x, y, gtk::PickFlags::DEFAULT);
+    let mut tab = false;
+    while let Some(widget) = w {
+        if &widget == bar {
+            break;
+        }
+        match widget.css_name().as_str() {
+            "button" => return false,
+            "tab" => tab = true,
+            _ => {}
+        }
+        w = widget.parent();
+    }
+    tab
+}
+
+fn first_by_css_name(w: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    let mut c = w.first_child();
+    while let Some(x) = c {
+        if x.css_name() == name {
+            return Some(x);
+        }
+        if let Some(found) = first_by_css_name(&x, name) {
+            return Some(found);
+        }
+        c = x.next_sibling();
+    }
+    None
 }

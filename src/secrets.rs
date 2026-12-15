@@ -8,7 +8,6 @@ use crate::pane::reply_later;
 use crate::secret_cli::{ago, expiry};
 use crate::{App, Tab, keyring};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::RefCell;

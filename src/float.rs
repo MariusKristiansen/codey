@@ -1,7 +1,6 @@
 use crate::stage::{self, Entry};
 use crate::{App, Tab};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -139,9 +138,7 @@ pub(crate) fn panel_mode(app: &Rc<App>, tab: &Rc<Tab>, panel: Panel, mode: &str)
 
 pub(crate) fn detach(widget: &gtk::Widget) {
     let Some(parent) = widget.parent() else { return };
-    if let Some(page) = parent.downcast_ref::<panel::Widget>() {
-        page.set_child(None::<&gtk::Widget>);
-    } else if let Some(b) = parent.downcast_ref::<gtk::Box>() {
+    if let Some(b) = parent.downcast_ref::<gtk::Box>() {
         b.remove(widget);
     } else {
         widget.unparent();
