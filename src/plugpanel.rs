@@ -31,6 +31,8 @@ pub struct PlugPanelState {
     /// Groups and rows the user opened or closed, by their path.
     toggled: Rc<RefCell<HashMap<String, bool>>>,
     shown: RefCell<Option<(String, String, Value)>>,
+    /// The strip's buttons, one per plug-in with a panel, by plug-in name.
+    buttons: RefCell<Vec<(String, gtk::Button)>>,
     generation: Cell<u64>,
     due: Cell<Option<Instant>>,
 }
@@ -83,15 +85,89 @@ impl App {
             .collect()
     }
 
-    /// Shows the strip's plug-ins button only while a plug-in has a panel.
-    pub(crate) fn plugpanel_button(&self, tab: &Tab) {
-        let titles: Vec<String> = self.panel_plugins().into_iter().map(|(_, title, _)| title).collect();
-        for (panel, button) in &tab.panel_buttons {
-            if *panel == Panel::Plugins {
-                button.set_visible(!titles.is_empty());
-                button.set_tooltip_text(Some(&titles.join(", ")));
+    /// Puts a button on the strip for each plug-in that has a panel, with the
+    /// plug-in's icon. They share one panel; the button picks what it shows.
+    pub(crate) fn plugpanel_button(self: &Rc<Self>, tab: &Rc<Tab>) {
+        let Some((_, anchor)) = tab.panel_buttons.iter().find(|(panel, _)| *panel == Panel::Plugins) else { return };
+        anchor.set_visible(false);
+        let Some(strip) = anchor.parent().and_downcast::<gtk::Box>() else { return };
+        for (_, old) in tab.plugpanel.buttons.borrow_mut().drain(..) {
+            strip.remove(&old);
+        }
+        let specs: Vec<(Runner, plugin::PanelSpec)> =
+            self.plugins.borrow().iter().filter(|p| p.off.is_none()).filter_map(|p| p.panel.clone().map(|s| (p.runner.clone(), s))).collect();
+        for (runner, spec) in specs {
+            let image = match spec.icon.as_deref() {
+                Some(icon) if icon.contains(['.', '/']) => match runner.dir().join(icon) {
+                    file if file.is_file() => gtk::Image::from_gicon(&gio::FileIcon::new(&gio::File::for_path(file))),
+                    _ => gtk::Image::from_icon_name("codey-plugins-symbolic"),
+                },
+                Some(icon) => gtk::Image::from_icon_name(icon),
+                None => gtk::Image::from_icon_name("codey-plugins-symbolic"),
+            };
+            let button = gtk::Button::builder().child(&image).tooltip_text(format!("{}\nRight-click: in a window of its own", spec.title)).build();
+            button.add_css_class("flat");
+            button.add_css_class("codey-panel-button");
+            let (wa, wt, name) = (Rc::downgrade(self), Rc::downgrade(tab), runner.name.clone());
+            button.connect_clicked(move |_| {
+                if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
+                    app.plugpanel_pick(&tab, &name, false);
+                }
+            });
+            let (wa, wt, name) = (Rc::downgrade(self), Rc::downgrade(tab), runner.name.clone());
+            let apart = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+            apart.connect_pressed(move |gesture, _, _, _| {
+                if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    app.plugpanel_pick(&tab, &name, true);
+                }
+            });
+            button.add_controller(apart);
+            strip.append(&button);
+            tab.plugpanel.buttons.borrow_mut().push((runner.name, button));
+        }
+        self.plugpanel_strip(tab);
+    }
+
+    /// The plug-in the panel shows, or would show when opened.
+    fn plugpanel_current(&self, tab: &Tab) -> Option<String> {
+        let names: Vec<String> = self.panel_plugins().into_iter().map(|(r, _, _)| r.name).collect();
+        let chosen = tab.plugpanel.plugin.borrow().clone();
+        if names.contains(&chosen) { Some(chosen) } else { names.into_iter().next() }
+    }
+
+    /// Marks the strip button of the plug-in whose panel is showing.
+    pub(crate) fn plugpanel_strip(&self, tab: &Tab) {
+        let showing = if self.panel_visible(tab, Panel::Plugins) { self.plugpanel_current(tab) } else { None };
+        for (name, button) in tab.plugpanel.buttons.borrow().iter() {
+            if showing.as_deref() == Some(name) {
+                button.add_css_class("codey-panel-active");
+            } else {
+                button.remove_css_class("codey-panel-active");
             }
         }
+    }
+
+    /// A plug-in's strip button: opens its panel, closes it when it is the one
+    /// showing, or (`window`) puts it in a window of its own.
+    fn plugpanel_pick(self: &Rc<Self>, tab: &Rc<Tab>, name: &str, window: bool) {
+        let visible = self.panel_visible(tab, Panel::Plugins);
+        let same = self.plugpanel_current(tab).as_deref() == Some(name);
+        *tab.plugpanel.plugin.borrow_mut() = name.to_string();
+        if window {
+            self.open_window(tab, Panel::Plugins);
+            if !same {
+                self.plugpanel_refresh(tab);
+            }
+        } else if visible && !same {
+            self.plugpanel_refresh(tab);
+            if self.windowed(tab, Panel::Plugins) {
+                self.open_window(tab, Panel::Plugins);
+            }
+        } else {
+            self.toggle_panel(tab, Panel::Plugins);
+        }
+        self.plugpanel_strip(tab);
     }
 
     /// After the plug-ins were checked again: buttons, and the panels showing.
@@ -181,7 +257,7 @@ impl App {
         }
     }
 
-    /// The buttons that pick the plug-in (when several have a panel) and its view.
+    /// The panel's title and the buttons that pick the plug-in's view.
     fn plugpanel_picks(self: &Rc<Self>, tab: &Rc<Tab>, plugins: &[(Runner, String, Vec<String>)], current: usize, view: &str) {
         let slot = tab.plugpanel.panel.borrow();
         let Some(p) = slot.as_ref() else { return };
@@ -201,19 +277,6 @@ impl App {
             }
             line
         };
-        if plugins.len() > 1 {
-            let by_title: Vec<(String, String)> = plugins.iter().map(|(r, title, _)| (title.clone(), r.name.clone())).collect();
-            let items = plugins.iter().enumerate().map(|(i, (_, title, _))| (title.clone(), i == current)).collect();
-            p.picks.append(&row(
-                items,
-                Rc::new(move |app, tab, title| {
-                    if let Some((_, name)) = by_title.iter().find(|(t, _)| t == title) {
-                        *tab.plugpanel.plugin.borrow_mut() = name.clone();
-                    }
-                    app.plugpanel_refresh(tab);
-                }),
-            ));
-        }
         let (runner, title, views) = &plugins[current];
         p.title.set_label(title);
         if views.len() > 1 {

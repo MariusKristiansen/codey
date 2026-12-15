@@ -423,6 +423,7 @@ impl App {
                 button.remove_css_class("codey-panel-active");
             }
         }
+        self.plugpanel_strip(tab);
     }
 
     pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
