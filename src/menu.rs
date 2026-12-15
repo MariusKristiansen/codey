@@ -89,6 +89,68 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 
 pub const TAB_WIDTH: i32 = 200;
 
+/// The style that follows the theme and the settings: the selected tab and
+/// the terminal panel continue the terminal's background, tabs take the
+/// theme's shape and colours, and a see-through terminal needs the window's
+/// own background gone.
+pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style: &str, opacity: f64) {
+    thread_local! {
+        static PROVIDER: gtk::CssProvider = gtk::CssProvider::new();
+        static ADDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    const SELECTED: &str = ".codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected";
+    let (bg, fg, accent) = (&theme.background, &theme.foreground, theme.accent());
+    let (r, h) = (theme.tabs.radius, theme.tabs.height);
+    let mut css = format!(
+        ".codey-shell {{ background-color: alpha({bg}, {opacity}); }}\n\
+        headerbar.codey-header {{ background-color: @headerbar_bg_color; }}\n"
+    );
+    match style {
+        "pill" => {
+            css += &format!(
+                ".codey-tabs tabbox > tabboxchild {{ border-radius: {r}px; }}\n\
+                .codey-tabs tab {{ min-height: {}px; margin: 5px 2px; border: 1px solid alpha(currentColor, 0.14); border-radius: {r}px; }}\n\
+                {SELECTED} {{ background-color: {bg}; color: {fg}; }}\n",
+                h.saturating_sub(8).max(20)
+            );
+        }
+        "underline" => {
+            css += &format!(
+                ".codey-tabs tabbox > tabboxchild {{ border-radius: 0; }}\n\
+                .codey-tabs tab {{ min-height: {h}px; margin: 0 1px; border: none; border-radius: 0; background-color: transparent; }}\n\
+                {SELECTED} {{ background-color: alpha(currentColor, 0.07); box-shadow: inset 0 -2px {accent}; }}\n"
+            );
+        }
+        _ => {
+            css += &format!(
+                ".codey-tabs tabbox > tabboxchild {{ border-radius: {r}px {r}px 0 0; }}\n\
+                .codey-tabs tab {{ min-height: {h}px; border-radius: {r}px {r}px 0 0; }}\n\
+                {SELECTED} {{ background-color: alpha({bg}, {opacity}); color: {fg}; }}\n"
+            );
+        }
+    }
+    if !theme.is_default() {
+        css += &format!(
+            ".codey-code-card {{ background-color: mix({bg}, {fg}, 0.06); border-color: alpha({fg}, 0.12); color: {fg}; }}\n\
+            .codey-code-head {{ border-bottom-color: alpha({fg}, 0.1); background-color: alpha({fg}, 0.03); }}\n\
+            .codey-code-range, .codey-code-more {{ color: mix({bg}, {fg}, 0.6); }}\n\
+            .codey-code-ln {{ color: mix({bg}, {fg}, 0.45); }}\n\
+            .codey-code-body {{ border-left-color: {accent}; background-color: alpha({accent}, 0.12); }}\n"
+        );
+    }
+    if opacity < 1.0 {
+        // VTE's own style gives the terminal an opaque background under the one it draws.
+        css += "window.codey-win.background, vte-terminal { background-color: transparent; }\n\
+            .codey-panel-strip, .codey-plug, .codey-secrets { background-color: @window_bg_color; }\n";
+    }
+    PROVIDER.with(|p| {
+        p.load_from_string(&css);
+        if !ADDED.replace(true) {
+            gtk::style_context_add_provider_for_display(display, p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        }
+    });
+}
+
 pub fn install_css(display: &gtk::gdk::Display) {
     let css = gtk::CssProvider::new();
     css.load_from_string(CSS);

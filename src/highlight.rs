@@ -19,6 +19,72 @@ fn syntaxes() -> &'static SyntaxSet {
     SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
+thread_local! {
+    /// The highlighting of codey's theme; none with the default theme.
+    static THEMED: std::cell::RefCell<Option<std::rc::Rc<syntect::highlighting::Theme>>> = const { std::cell::RefCell::new(None) };
+    /// What pages made after the theme was set add to their style.
+    static PAGE_CSS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Code colours from a codey theme's palette.
+fn from_palette(theme: &crate::theme::Theme) -> syntect::highlighting::Theme {
+    use std::str::FromStr;
+    use syntect::highlighting::{Color, FontStyle, ScopeSelectors, StyleModifier, ThemeItem, ThemeSettings};
+    let colour = |c: &str| {
+        let (r, g, b) = crate::theme::rgb(c);
+        Color { r, g, b, a: 255 }
+    };
+    let (fg, bg) = (colour(&theme.foreground), colour(&theme.background));
+    let half = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    let dim = Color { r: half(fg.r, bg.r), g: half(fg.g, bg.g), b: half(fg.b, bg.b), a: 255 };
+    let p = |i: usize| colour(&theme.palette[i]);
+    let item = |scopes: &str, c: Color, style: Option<FontStyle>| ThemeItem {
+        scope: ScopeSelectors::from_str(scopes).unwrap_or_default(),
+        style: StyleModifier { foreground: Some(c), background: None, font_style: style },
+    };
+    syntect::highlighting::Theme {
+        name: Some(theme.name.clone()),
+        author: None,
+        settings: ThemeSettings { foreground: Some(fg), background: Some(bg), ..Default::default() },
+        scopes: vec![
+            item("comment, punctuation.definition.comment", dim, Some(FontStyle::ITALIC)),
+            item("string", p(2), None),
+            item("constant.numeric, constant.language, constant.character, constant.other, variable.other.constant", p(3), None),
+            item("keyword, storage", p(5), None),
+            item("entity.name.function, support.function, variable.function", p(4), None),
+            item("entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, support.type, support.class, entity.other.inherited-class", p(6), None),
+            item("entity.name.tag", p(1), None),
+            item("entity.other.attribute-name", p(3), None),
+            item("markup.heading, entity.name.section", p(4), Some(FontStyle::BOLD)),
+            item("markup.inserted", p(2), None),
+            item("markup.deleted", p(1), None),
+        ],
+    }
+}
+
+/// Makes code follow a codey theme, or the system's light or dark for `None`.
+/// Returns the style that overrides the highlighting in pages already open.
+pub fn set_theme(theme: Option<&crate::theme::Theme>) -> Option<String> {
+    let made = theme.map(from_palette);
+    // The pages carry the system-following highlighting; the reset keeps its
+    // colours from showing through on the scopes the theme leaves alone.
+    let css = made.as_ref().map(|t| {
+        let rules = css_for_theme_with_class_style(t, STYLE).unwrap_or_default().replace(';', " !important;");
+        format!("[class*=\"hl-\"] {{ color: inherit !important; background-color: transparent !important; font-style: normal !important; font-weight: inherit !important; }}\n{rules}")
+    });
+    PAGE_CSS.with(|c| *c.borrow_mut() = match (theme, &css) {
+        (Some(t), Some(css)) => format!("{}{css}", t.page_vars(false)),
+        _ => String::new(),
+    });
+    THEMED.with(|t| *t.borrow_mut() = made.map(std::rc::Rc::new));
+    css
+}
+
+/// The theme's colours for a page codey makes itself, to go after its own style.
+pub fn page_css() -> String {
+    PAGE_CSS.with(|c| c.borrow().clone())
+}
+
 /// The theme CSS: dark by default, light under `prefers-color-scheme: light`.
 pub fn css() -> String {
     let themes = two_face::theme::extra();
@@ -107,8 +173,9 @@ pub fn pango_lines(path: &Path, text: &str, from: usize, to: usize) -> Vec<Strin
         return plain();
     }
     let Some(syntax) = grammar(path, lines.first().copied().unwrap_or_default()) else { return plain() };
-    static THEME: OnceLock<syntect::highlighting::Theme> = OnceLock::new();
-    let theme = THEME.get_or_init(|| two_face::theme::extra().get(EmbeddedThemeName::Nord).clone());
+    static NORD: OnceLock<syntect::highlighting::Theme> = OnceLock::new();
+    let themed = THEMED.with(|t| t.borrow().clone());
+    let theme = themed.as_deref().unwrap_or_else(|| NORD.get_or_init(|| two_face::theme::extra().get(EmbeddedThemeName::Nord).clone()));
     let mut h = HighlightLines::new(syntax, theme);
     let mut out = Vec::new();
     for (i, line) in lines[..to].iter().enumerate() {

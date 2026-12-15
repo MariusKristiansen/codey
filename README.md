@@ -239,6 +239,39 @@ The ☰ button at the top right (F10). It is rebuilt every time it opens, so com
 
 The line at the bottom of the form is the command it will run. Commands without arguments run straight away.
 
+## Themes
+
+**Settings → Terminal → Theme** picks codey's colours, and the change shows at once in every tab: the Claude terminal, the terminal panel, the selected tab, and the stage and files panels with the code they show, highlighted in the theme's palette. The default theme, codey, leaves the panels and code to follow the system's light or dark. Pages shown on the stage keep their own colours. Built in: codey (the default), Catppuccin Latte and Mocha, Dracula, Gruvbox Dark, Nord, Solarized Dark and Light, and Tokyo Night. The choice is `theme` in `~/.config/codey/config.json`.
+
+Your own themes are JSON files in `~/.config/codey/themes/` (the folder button beside the list opens it). The file's name is the theme's name unless it has a `name`; one named like a built-in theme replaces it. Reopen Settings to see a new file in the list.
+
+```json
+{
+  "foreground": "#f2d8c9",
+  "background": "#1b1210",
+  "cursor": "#ff8a4c",
+  "selection": "#4a2a1e",
+  "palette": ["#2a1a16", "#ff5f56", "#9bd16b", "#ffb347", "#6fa8dc", "#d98fd0", "#6fd0c0", "#e8cfc0",
+              "#6b4a3f", "#ff7b72", "#b5e48c", "#ffd27f", "#8fc1f0", "#f0a8e6", "#8fe6d8", "#fff1e8"]
+}
+```
+
+`palette` is the 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then their bright versions. `cursor` and `selection` are optional. Whatever a file leaves out or gets wrong comes from the default theme. Claude Code draws much of its screen in colours of its own, so with a light theme also pick a light theme in Claude Code (`/theme`).
+
+A theme can also shape the tabs and name the colour that marks things:
+
+```json
+{ "accent": "#ff8a4c", "tabs": { "style": "pill", "radius": 10, "height": 34 } }
+```
+
+`style` is `attached` (joined to the terminal, the default), `pill` or `underline`. **Settings → Terminal → Tabs** overrides the theme's style.
+
+**A tab's colour and glyph.** Right-click a tab to give it one of the theme's six colours, shown as a dot before its name, or a glyph: a character or two before its name, such as `★`, an emoji or a Nerd Font icon. Both are saved with the tab.
+
+**Opacity.** Settings → Terminal → Opacity makes the terminal's background see-through, down to 30 %; the top bar and the panels stay solid. Blur behind the window is the compositor's to add (in KDE, the Blur desktop effect).
+
+**Hide the top bar.** With this setting on, the top bar is hidden and slides over the terminal while the pointer is at the window's top edge. It stays while one of its menus is open.
+
 ## The stage
 
 Each tab has a pane next to the terminal called the stage, where Claude shows its work as it goes: images, video, HTML, PDF, Markdown, text.
