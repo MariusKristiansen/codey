@@ -24,13 +24,11 @@ pub struct TabRecord {
     pane_open: bool,
     #[serde(default)]
     pub quiet: bool,
-    /// The panel pinned next to the terminal before panels were docked per
-    /// window; read once to dock it.
     #[serde(default, skip_serializing)]
-    pub pinned: Option<String>,
-    /// The session's column and row in its window's grid.
+    pane_width: Option<i32>,
+    /// The panel docked next to the terminal ("stage", "diff"), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<(u32, u32)>,
+    pub pinned: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_widths: BTreeMap<String, i32>,
     /// Repositories Claude edited files in, most recent first.
@@ -49,10 +47,14 @@ pub struct TabRecord {
 }
 
 impl TabRecord {
-    /// Records saved before panels were generic had `pane_open` for the stage.
+    /// Records saved before panels were generic had `pane_open`/`pane_width`
+    /// for the stage.
     fn upgrade(&mut self) {
         if std::mem::take(&mut self.pane_open) && self.pinned.is_none() {
             self.pinned = Some("stage".into());
+        }
+        if let Some(w) = self.pane_width.take() {
+            self.panel_widths.entry("stage".into()).or_insert(w);
         }
         if let Some(start) = self.transcript.as_deref().and_then(crate::claude::start_folder)
             && start != self.cwd
@@ -72,8 +74,8 @@ impl TabRecord {
             media: None,
             pane_open: false,
             quiet: false,
+            pane_width: None,
             pinned: None,
-            place: None,
             panel_widths: BTreeMap::new(),
             repos: Vec::new(),
             pending_note: None,
@@ -85,8 +87,7 @@ impl TabRecord {
 }
 
 /// `tabs` lists every tab, window after window; `windows` says how many of
-/// them each window holds and how its panels are docked (empty: one window
-/// with all of them).
+/// them each window holds (empty: one window with all of them).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub tabs: Vec<TabRecord>,
@@ -99,28 +100,6 @@ pub struct Saved {
 pub struct SavedWindow {
     pub tabs: usize,
     pub selected: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dock: Option<DockLayout>,
-}
-
-/// Where a window's panels are docked, which docks are open, and their sizes
-/// (start, end, top, bottom).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct DockLayout {
-    pub panels: Vec<PanelPlace>,
-    pub reveal: [bool; 4],
-    pub sizes: [i32; 4],
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PanelPlace {
-    pub name: String,
-    pub area: String,
-    pub column: u32,
-    pub row: u32,
-    pub depth: u32,
-    /// In front of the other panels in its frame.
-    pub front: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

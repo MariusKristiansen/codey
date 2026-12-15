@@ -1,6 +1,5 @@
 use crate::{App, claude, search, state};
 use adw::prelude::*;
-use panel::prelude::*;
 use gtk::{gio, glib};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,17 +23,30 @@ const CSS: &str = "
 .codey-pill.attn { background-color: alpha(#e8875f, 0.25); }
 .codey-menu-heading { margin: 12px 6px 6px 6px; }
 .codey-menu-empty { margin: 18px; }
+.codey-slide-grip { min-width: 6px; margin-right: -1px; }
+.codey-slide-grip:hover { background-color: alpha(@accent_color, 0.5); }
+.codey-slide { background-color: @window_bg_color; border-left: 1px solid alpha(currentColor, 0.15); box-shadow: -8px 0 24px alpha(black, 0.35); }
 headerbar.codey-header { box-shadow: inset 0 -1px alpha(currentColor, 0.22); padding-bottom: 0; margin: 0; min-height: 40px; }
 .top-bar > windowhandle > box { padding: 0; margin: 0; }
 headerbar.codey-header > windowhandle > box { padding: 0; }
+.codey-tabs { background: none; box-shadow: none; padding: 0; margin: 0; }
+.codey-tabs > revealer > box { padding: 0; margin: 0; min-height: 0; background: none; box-shadow: none; border: none; }
 headerbar.codey-header > windowhandle { padding-top: 0; padding-bottom: 0; }
 headerbar.codey-header > windowhandle > box > widget { margin-bottom: 0; padding-bottom: 0; }
+.codey-tabs tabbox { padding: 0; min-height: 0; }
+.codey-tabs tabbox > separator { opacity: 0; }
 .codey-tablist > button { background: none; box-shadow: none; }
 .codey-tablist > button:hover { background-color: alpha(currentColor, 0.07); }
 .codey-tablist > button:checked { background-color: alpha(currentColor, 0.12); }
+.codey-tabframe { padding: 0; }
 headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: linear-gradient(alpha(black, 0.08), alpha(black, 0.08)); }
 .codey-side { background-color: @headerbar_bg_color; }
 .codey-side-end { border-left: 1px solid alpha(currentColor, 0.14); padding: 0 6px 0 0; }
+.codey-grip { background-image: radial-gradient(circle, alpha(currentColor, 0.35) 1px, transparent 1.6px); background-size: 6px 6px; background-position: center; }
+.codey-tabs tabbox > tabboxchild { border-radius: 8px 8px 0 0; }
+.codey-tabs tab { min-height: 34px; margin: 6px 1px 0 1px; border: 1px solid alpha(currentColor, 0.14); border-bottom: none; border-radius: 8px 8px 0 0; background-color: alpha(currentColor, 0.04); }
+.codey-tabs tab:hover { background-color: alpha(currentColor, 0.08); }
+.codey-tabs tab:selected, .codey-tabs tab:selected:hover, .codey-tabs tab:selected:active, .codey-tabs tab:selected:backdrop, .codey-tabs:backdrop tab:selected { opacity: 1; background-color: #282c34; border-color: alpha(currentColor, 0.22); }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 .codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
@@ -74,6 +86,8 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-caption { background-color: rgba(12,14,18,.82); color: #f4f4f4; font-size: 26px; font-weight: 500; padding: 10px 24px; border-radius: 10px; margin-bottom: 110px; opacity: 0; transition: opacity 180ms ease-out; }
 .codey-caption.shown { opacity: 1; }
 ";
+
+pub const TAB_WIDTH: i32 = 200;
 
 /// The style that follows the theme and the settings: the selected tab and
 /// the terminal panel continue the terminal's background, tabs take the
@@ -556,7 +570,7 @@ pub fn build(app: &Rc<App>) -> adw::SplitButton {
     button
 }
 
-pub fn tab_list(app: &std::rc::Rc<crate::App>) -> gtk::MenuButton {
+pub fn tab_list(view: &adw::TabView) -> gtk::MenuButton {
     let sections = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -579,33 +593,34 @@ pub fn tab_list(app: &std::rc::Rc<crate::App>) -> gtk::MenuButton {
         .build();
     button.add_css_class("flat");
     {
-        let weak = std::rc::Rc::downgrade(app);
+        let view = view.clone();
         let sections = sections.clone();
         let popover2 = popover.clone();
-        let button2 = button.clone();
         popover.connect_show(move |_| {
             clear(&sections);
-            let Some(app) = weak.upgrade() else { return };
-            let Some(win) = app.win_of_widget(&button2) else { return };
-            let pages = win.docked.session_pages();
-            let selected = app.selected_tab(&win);
-            let list = section(&sections, &format!("{} tab{}", pages.len(), if pages.len() == 1 { "" } else { "s" }));
-            for (page, _, _) in pages {
-                let Some(tab) = app.tab_for_page(&page) else { continue };
+            let list = section(
+                &sections,
+                &format!(
+                    "{} tab{}",
+                    view.n_pages(),
+                    if view.n_pages() == 1 { "" } else { "s" }
+                ),
+            );
+            let selected = view.selected_page();
+            for i in 0..view.n_pages() {
+                let page = view.nth_page(i);
                 let tooltip = page.tooltip().map(|t| t.to_string()).unwrap_or_default();
                 let folder = short_folder(tooltip.lines().next().unwrap_or(""));
-                let row = session_row(&tab.page.title(), &folder);
+                let row = session_row(&page.title(), &folder);
                 decorate_tab_row(
                     &row,
-                    tab_status(page.is_busy(), page.needs_attention()),
-                    selected.as_ref().is_some_and(|t| std::rc::Rc::ptr_eq(t, &tab)),
+                    tab_status(page.is_loading(), page.needs_attention()),
+                    Some(&page) == selected.as_ref(),
                 );
-                let weak = std::rc::Rc::downgrade(&app);
+                let view = view.clone();
                 let popover = popover2.clone();
                 row.connect_activated(move |_| {
-                    if let Some(app) = weak.upgrade() {
-                        app.select(&tab);
-                    }
+                    view.set_selected_page(&page);
                     popover.popdown();
                 });
                 list.append(&row);

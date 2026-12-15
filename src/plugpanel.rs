@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 struct Widgets {
     root: gtk::Box,
+    pin: gtk::Button,
     title: gtk::Label,
     picks: gtk::Box,
     summary: gtk::Label,
@@ -73,9 +74,9 @@ impl App {
     }
 
     /// Shows the strip's plug-ins button only while a plug-in has a panel.
-    pub(crate) fn plugpanel_button(&self, win: &crate::Win) {
+    pub(crate) fn plugpanel_button(&self, tab: &Tab) {
         let titles: Vec<String> = self.panel_plugins().into_iter().map(|(_, title, _)| title).collect();
-        for (panel, button) in &win.panel_buttons {
+        for (panel, button) in &tab.panel_buttons {
             if *panel == Panel::Plugins {
                 button.set_visible(!titles.is_empty());
                 button.set_tooltip_text(Some(&titles.join(", ")));
@@ -85,11 +86,9 @@ impl App {
 
     /// After the plug-ins were checked again: buttons, and the panels showing.
     pub(crate) fn plugpanel_reloaded(self: &Rc<Self>) {
-        for win in self.wins() {
-            self.plugpanel_button(&win);
-        }
         let tabs: Vec<Rc<Tab>> = self.tabs.borrow().clone();
         for tab in tabs {
+            self.plugpanel_button(&tab);
             if self.panel_visible(&tab, Panel::Plugins) {
                 self.plugpanel_refresh(&tab);
             }
@@ -105,9 +104,10 @@ impl App {
         let title = gtk::Label::builder().label("Plug-ins").hexpand(true).xalign(0.0).build();
         title.add_css_class("heading");
         let again = button("view-refresh-symbolic", "Ask again");
+        let pin = button("codey-pin-symbolic", "Pin next to the terminal");
         let close = button("window-close-symbolic", "Close");
         head.append(&title);
-        for b in [&again, &close] {
+        for b in [&again, &pin, &close] {
             head.append(b);
         }
         let picks = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -126,11 +126,11 @@ impl App {
         root.append(&summary);
         root.append(&scrolled);
 
-        {
+        for (b, kind) in [(&pin, "pin"), (&close, "close")] {
             let (wa, wt) = (Rc::downgrade(self), Rc::downgrade(tab));
-            close.connect_clicked(move |_| {
+            b.connect_clicked(move |_| {
                 if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
-                    app.panel_chrome(&tab, Panel::Plugins, "close");
+                    app.panel_chrome(&tab, Panel::Plugins, kind);
                 }
             });
         }
@@ -152,12 +152,21 @@ impl App {
                 glib::ControlFlow::Continue
             });
         }
-        *tab.plugpanel.panel.borrow_mut() = Some(Widgets { root: root.clone(), title, picks, summary, body });
+        *tab.plugpanel.panel.borrow_mut() = Some(Widgets { root: root.clone(), pin, title, picks, summary, body });
         root
     }
 
     pub(crate) fn plugpanel_mode(self: &Rc<Self>, tab: &Rc<Tab>, mode: &str) {
-        if mode != "hidden" {
+        {
+            let slot = tab.plugpanel.panel.borrow();
+            let Some(p) = slot.as_ref() else { return };
+            let pinned = mode == "pinned";
+            p.pin.set_icon_name(if pinned { "codey-pin-on-symbolic" } else { "codey-pin-symbolic" });
+            p.pin.set_tooltip_text(Some(if pinned { "Unpin" } else { "Pin next to the terminal" }));
+        }
+        if mode == "hidden" {
+            tab.term.grab_focus();
+        } else {
             self.plugpanel_refresh(tab);
         }
     }

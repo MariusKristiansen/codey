@@ -365,10 +365,9 @@ impl App {
             }
             if widget.type_().name() == "AdwTab"
                 && let Some(title) = tab_title(&widget)
-                && let Some(view) = widget.ancestor(adw::TabBar::static_type()).and_downcast::<adw::TabBar>().and_then(|b| b.view())
-                && let Some(page) = (0..view.n_pages()).map(|i| view.nth_page(i)).find(|p| p.title() == title)
+                && let Some(page) = (0..win.view.n_pages()).map(|i| win.view.nth_page(i)).find(|p| p.title() == title)
             {
-                view.set_selected_page(&page);
+                win.view.set_selected_page(&page);
                 return "tab";
             }
             w = widget.parent();

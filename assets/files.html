@@ -139,6 +139,7 @@ tr.meta td { color: var(--dim); font-style: italic; }
   <span class="hb-sub" id="ttl"></span>
   <button class="hb-btn icon i-refresh" id="refreshBtn" title="List the files and work out the branch's base again"></button>
   <span class="hb-sep"></span>
+  <button class="hb-btn icon i-pin" id="pinBtn" title="Pin the files next to the terminal"></button>
   <button class="hb-btn icon i-close" id="closeBtn" title="Close the files"></button>
 </header>
 <div class="body">
@@ -943,10 +944,15 @@ tr.meta td { color: var(--dim); font-style: italic; }
   $('expandBtn').addEventListener('click', expandAll);
   $('locateBtn').addEventListener('click', revealCurrent);
   $('refreshBtn').addEventListener('click', () => post({ type: 'refresh' }));
+  $('pinBtn').addEventListener('click', () => post({ type: 'pin' }));
   $('closeBtn').addEventListener('click', () => post({ type: 'close' }));
 
   window.codey = {
-    mode() {},
+    mode(m) {
+      const pinned = m === 'pinned';
+      $('pinBtn').title = pinned ? 'Unpin: back to the panel strip' : 'Pin the files next to the terminal';
+      $('pinBtn').classList.toggle('on', pinned);
+    },
     scope(s) {
       setScope(s, false);
       if (s === 'changes' && !changed(current)) {

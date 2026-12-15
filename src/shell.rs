@@ -16,6 +16,7 @@ pub struct ShellState {
 struct ShellPanel {
     root: gtk::Box,
     term: vte::Terminal,
+    pin: gtk::Button,
 }
 
 impl App {
@@ -42,11 +43,15 @@ impl App {
             .ellipsize(gtk::pango::EllipsizeMode::Start)
             .build();
         folder.add_css_class("codey-shell-folder");
+        let pin = gtk::Button::builder().icon_name("codey-pin-symbolic").tooltip_text("Pin next to the terminal").build();
         let close = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Close (Ctrl+`)").build();
-        close.add_css_class("flat");
-        close.add_css_class("codey-shell-button");
+        for b in [&pin, &close] {
+            b.add_css_class("flat");
+            b.add_css_class("codey-shell-button");
+        }
         head.append(&title);
         head.append(&folder);
+        head.append(&pin);
         head.append(&close);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -56,12 +61,12 @@ impl App {
         root.append(&head);
         root.append(&scrolled);
 
-        {
+        for (button, kind) in [(&pin, "pin"), (&close, "close")] {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(tab);
-            close.connect_clicked(move |_| {
+            button.connect_clicked(move |_| {
                 if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                    app.panel_chrome(&tab, Panel::Terminal, "close");
+                    app.panel_chrome(&tab, Panel::Terminal, kind);
                 }
             });
         }
@@ -82,7 +87,7 @@ impl App {
             });
         }
         self.spawn_shell(tab, &term, &folder);
-        *tab.shell.panel.borrow_mut() = Some(ShellPanel { root: root.clone(), term });
+        *tab.shell.panel.borrow_mut() = Some(ShellPanel { root: root.clone(), term, pin });
         root
     }
 
@@ -110,10 +115,22 @@ impl App {
         );
     }
 
-    pub(crate) fn shell_mode(&self, _tab: &Tab, _mode: &str) {}
-
-    pub(crate) fn shell_focus(&self, tab: &Tab) {
-        if let Some(term) = tab.shell.panel.borrow().as_ref().map(|p| p.term.clone()) {
+    pub(crate) fn shell_mode(&self, tab: &Tab, mode: &str) {
+        let slot = tab.shell.panel.borrow();
+        let Some(p) = slot.as_ref() else { return };
+        if mode == "pinned" {
+            p.pin.add_css_class("codey-shell-on");
+            p.pin.set_icon_name("codey-pin-on-symbolic");
+            p.pin.set_tooltip_text(Some("Unpin"));
+        } else {
+            p.pin.remove_css_class("codey-shell-on");
+            p.pin.set_icon_name("codey-pin-symbolic");
+            p.pin.set_tooltip_text(Some("Pin next to the terminal"));
+        }
+        if mode == "hidden" {
+            tab.term.grab_focus();
+        } else {
+            let term = p.term.clone();
             glib::idle_add_local_once(move || {
                 term.grab_focus();
             });
