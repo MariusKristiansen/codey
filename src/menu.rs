@@ -78,6 +78,7 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-plug-rows { margin-left: 16px; }
 .codey-plug-detail { font-size: 0.9em; }
 .codey-plug-add { min-width: 24px; min-height: 24px; padding: 0; }
+.codey-plug-action { min-height: 24px; padding: 0 8px; font-size: 0.9em; }
 .codey-secrets-head { min-height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 .codey-secrets-body { padding: 12px; }
 .codey-secrets-form { padding: 12px; }
