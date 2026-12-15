@@ -12,11 +12,11 @@ fail() { printf 'codey-install: %s\n' "$*" >&2; exit 1; }
 
 missing_libraries() {
     if command -v apt-get >/dev/null; then
-        say "  sudo apt install libgtk-4-1 libadwaita-1-0 libvte-2.91-gtk4-0 libwebkitgtk-6.0-4"
+        say "  sudo apt install libgtk-4-1 libadwaita-1-0 libvte-2.91-gtk4-0 libwebkitgtk-6.0-4 libpanel-1-1"
     elif command -v dnf >/dev/null; then
-        say "  sudo dnf install gtk4 libadwaita vte291-gtk4 webkitgtk6.0"
+        say "  sudo dnf install gtk4 libadwaita vte291-gtk4 webkitgtk6.0 libpanel"
     else
-        say "  GTK 4.18, libadwaita 1.6, VTE 0.76 for GTK 4 and WebKitGTK 6.0 2.48 or newer; missing now:"
+        say "  GTK 4.18, libadwaita 1.6, VTE 0.76 for GTK 4 and WebKitGTK 6.0 2.48 and libpanel 1.8 or newer; missing now:"
         printf '%s\n' "$1" | sed 's/^[[:space:]]*/    /'
     fi
 }

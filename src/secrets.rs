@@ -8,6 +8,7 @@ use crate::pane::reply_later;
 use crate::secret_cli::{ago, expiry};
 use crate::{App, Tab, keyring};
 use adw::prelude::*;
+use panel::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -36,7 +37,6 @@ pub struct SecretsState {
 
 struct SecretsPanel {
     root: gtk::Box,
-    pin: gtk::Button,
     form_slot: gtk::Box,
     rows: gtk::ListBox,
     empty: gtk::Label,
@@ -109,10 +109,9 @@ impl App {
         let title = gtk::Label::builder().label("Secrets").hexpand(true).xalign(0.0).build();
         title.add_css_class("heading");
         let add = button("list-add-symbolic", "Add a secret");
-        let pin = button("codey-pin-symbolic", "Pin next to the terminal");
         let close = button("window-close-symbolic", "Close");
         head.append(&title);
-        for b in [&add, &pin, &close] {
+        for b in [&add, &close] {
             head.append(b);
         }
 
@@ -139,11 +138,11 @@ impl App {
         root.append(&head);
         root.append(&scrolled);
 
-        for (b, kind) in [(&pin, "pin"), (&close, "close")] {
+        {
             let (wa, wt) = (Rc::downgrade(self), Rc::downgrade(tab));
-            b.connect_clicked(move |_| {
+            close.connect_clicked(move |_| {
                 if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
-                    app.panel_chrome(&tab, Panel::Secrets, kind);
+                    app.panel_chrome(&tab, Panel::Secrets, "close");
                 }
             });
         }
@@ -165,7 +164,7 @@ impl App {
                 glib::ControlFlow::Continue
             });
         }
-        *tab.secrets.panel.borrow_mut() = Some(SecretsPanel { root: root.clone(), pin, form_slot, rows, empty, status, focus: RefCell::new(None) });
+        *tab.secrets.panel.borrow_mut() = Some(SecretsPanel { root: root.clone(), form_slot, rows, empty, status, focus: RefCell::new(None) });
         if let Some(kind) = tab.secrets.form.borrow_mut().take() {
             let (app, tab, kind) = (self.clone(), tab.clone(), kind);
             glib::idle_add_local_once(move || app.secrets_form(&tab, kind));
@@ -175,22 +174,22 @@ impl App {
     }
 
     pub(crate) fn secrets_mode(self: &Rc<Self>, tab: &Rc<Tab>, mode: &str) {
-        let slot = tab.secrets.panel.borrow();
-        let Some(p) = slot.as_ref() else { return };
-        let pinned = mode == "pinned";
-        p.pin.set_icon_name(if pinned { "codey-pin-on-symbolic" } else { "codey-pin-symbolic" });
-        p.pin.set_tooltip_text(Some(if pinned { "Unpin" } else { "Pin next to the terminal" }));
-        if mode == "hidden" {
-            tab.term.grab_focus();
-            return;
+        if mode != "hidden" && tab.secrets.panel.borrow().is_some() {
+            self.secrets_refresh(tab);
         }
-        if let Some(w) = p.focus.borrow().clone() {
+    }
+
+    pub(crate) fn secrets_waiting(&self, tab: &Tab) -> bool {
+        !tab.secrets.pending.borrow().is_empty()
+    }
+
+    pub(crate) fn secrets_focus(&self, tab: &Tab) {
+        let focus = tab.secrets.panel.borrow().as_ref().and_then(|p| p.focus.borrow().clone());
+        if let Some(w) = focus {
             glib::idle_add_local_once(move || {
                 w.grab_focus();
             });
         }
-        drop(slot);
-        self.secrets_refresh(tab);
     }
 
     fn secrets_status(self: &Rc<Self>, tab: &Rc<Tab>, text: &str) {
@@ -388,7 +387,7 @@ impl App {
             if !matches!(tab.secrets.form.borrow().as_ref(), Some(FormKind::Pending(_))) {
                 app.secrets_form(&tab, FormKind::Pending(id));
             }
-            if app.pinned(&tab) != Some(Panel::Secrets) {
+            if !app.panel_visible(&tab, Panel::Secrets) {
                 app.open_slide(&tab, Panel::Secrets, true, false);
             }
             if !app.is_selected(&tab) {
@@ -420,8 +419,8 @@ impl App {
             reply_later(p.conn, json!({ "ok": true, "status": status }));
         }
         self.secrets_next(tab);
-        if tab.secrets.pending.borrow().is_empty() && self.pinned(tab) != Some(Panel::Secrets) && self.panel_visible(tab, Panel::Secrets) {
-            self.close_popup(tab);
+        if tab.secrets.pending.borrow().is_empty() {
+            self.close_popup(tab, Panel::Secrets);
         }
     }
 
