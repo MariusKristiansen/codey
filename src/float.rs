@@ -36,6 +36,16 @@ impl Panel {
         }
     }
 
+    pub fn title(self) -> &'static str {
+        match self {
+            Panel::Stage => "Stage",
+            Panel::Files => "Files",
+            Panel::Terminal => "Terminal",
+            Panel::Secrets => "Secrets",
+            Panel::Plugins => "Plug-ins",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Panel> {
         match name {
             "diff" => Some(Panel::Files),
@@ -148,6 +158,12 @@ fn detach(tab: &Tab, widget: &gtk::Widget) {
     }
 }
 
+impl Popup {
+    pub fn panel(&self) -> Panel {
+        self.panel
+    }
+}
+
 pub struct Popup {
     panel: Panel,
     revealer: gtk::Revealer,
@@ -228,7 +244,9 @@ impl App {
                 }
             }
             "close" => {
-                if self.pinned(tab) == Some(panel) {
+                if self.windowed(tab, panel) {
+                    self.close_window(tab, panel);
+                } else if self.pinned(tab) == Some(panel) {
                     self.unpin(tab);
                 } else {
                     self.close_popup(tab);
@@ -240,7 +258,102 @@ impl App {
     }
 
     pub(crate) fn panel_visible(&self, tab: &Tab, panel: Panel) -> bool {
-        self.pinned(tab) == Some(panel) || tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel)
+        self.pinned(tab) == Some(panel) || self.windowed(tab, panel) || tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel)
+    }
+
+    /// Whether the panel is in a window of its own.
+    pub(crate) fn windowed(&self, tab: &Tab, panel: Panel) -> bool {
+        tab.panel_windows.borrow().iter().any(|(p, _)| *p == panel)
+    }
+
+    /// Moves a panel to a window of its own, where it stays while the main
+    /// window shows other panels and other tabs. Its pin button brings it
+    /// back next to the terminal; closing the window closes the panel.
+    pub(crate) fn open_window(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        if let Some((_, window)) = tab.panel_windows.borrow().iter().find(|(p, _)| *p == panel) {
+            window.present();
+            return;
+        }
+        if panel == Panel::Stage && tab.store.borrow().is_none() {
+            self.load_store(tab);
+        }
+        if self.pinned(tab) == Some(panel) {
+            tab.paned.set_end_child(None::<&gtk::Widget>);
+            tab.record.borrow_mut().pinned = None;
+        }
+        if tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel) {
+            self.close_popup_now(tab);
+        }
+        let widget = self.panel_widget(tab, panel);
+        detach(tab, &widget);
+        widget.set_visible(true);
+        widget.set_vexpand(true);
+        widget.set_hexpand(true);
+        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        holder.append(&widget);
+        let (width, height) = tab.record.borrow().window_sizes.get(panel.name()).copied().unwrap_or((760, 820));
+        let window = gtk::Window::builder()
+            .title(format!("{} — {}", panel.title(), crate::title_for(&tab.record.borrow())))
+            .default_width(width)
+            .default_height(height)
+            .child(&holder)
+            .build();
+        window.add_css_class("codey-panel-window");
+        let (weak_app, weak_tab) = (Rc::downgrade(self), Rc::downgrade(tab));
+        window.connect_close_request(move |_| {
+            if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                app.window_gone(&tab, panel, true);
+            }
+            glib::Propagation::Proceed
+        });
+        tab.panel_windows.borrow_mut().push((panel, window.clone()));
+        {
+            let mut record = tab.record.borrow_mut();
+            if !record.windowed.iter().any(|n| n == panel.name()) {
+                record.windowed.push(panel.name().into());
+            }
+        }
+        self.save_if_changed();
+        window.present();
+        self.panel_showing(tab, panel, "floating");
+    }
+
+    /// The panel's window is closing or its panel is wanted elsewhere: takes
+    /// the panel out of it and remembers its size.
+    fn window_gone(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, hide: bool) -> Option<gtk::Window> {
+        let at = tab.panel_windows.borrow().iter().position(|(p, _)| *p == panel)?;
+        let (_, window) = tab.panel_windows.borrow_mut().remove(at);
+        if let Some(holder) = window.child().and_downcast::<gtk::Box>() {
+            while let Some(child) = holder.first_child() {
+                holder.remove(&child);
+            }
+        }
+        {
+            let mut record = tab.record.borrow_mut();
+            record.windowed.retain(|n| n != panel.name());
+            if !window.is_maximized() && window.width() > 0 {
+                record.window_sizes.insert(panel.name().into(), (window.width(), window.height()));
+            }
+        }
+        self.save_if_changed();
+        if hide {
+            self.panel_hidden(tab, panel);
+        }
+        Some(window)
+    }
+
+    pub(crate) fn close_window(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        if let Some(window) = self.window_gone(tab, panel, true) {
+            window.destroy();
+        }
+    }
+
+    /// Closes the windows of a tab that is going away; its record keeps
+    /// which panels had one.
+    pub(crate) fn drop_panel_windows(&self, tab: &Tab) {
+        for (_, window) in tab.panel_windows.take() {
+            window.destroy();
+        }
     }
 
     fn finish_close(self: &Rc<Self>, tab: &Rc<Tab>) {
@@ -304,7 +417,7 @@ impl App {
         let pinned = self.pinned(tab);
         let sliding = tab.popup.borrow().as_ref().map(|p| p.panel);
         for (panel, button) in &tab.panel_buttons {
-            if pinned == Some(*panel) || sliding == Some(*panel) {
+            if pinned == Some(*panel) || sliding == Some(*panel) || self.windowed(tab, *panel) {
                 button.add_css_class("codey-panel-active");
             } else {
                 button.remove_css_class("codey-panel-active");
@@ -313,6 +426,9 @@ impl App {
     }
 
     pub(crate) fn show_pane(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel) {
+        if let Some(window) = self.window_gone(tab, panel, false) {
+            window.destroy();
+        }
         self.close_popup_now(tab);
         if let Some(old) = self.pinned(tab)
             && old != panel
@@ -350,7 +466,9 @@ impl App {
         if panel == Panel::Stage && tab.store.borrow().is_none() {
             self.load_store(tab);
         }
-        if self.pinned(tab) == Some(panel) {
+        if self.windowed(tab, panel) {
+            self.open_window(tab, panel);
+        } else if self.pinned(tab) == Some(panel) {
             self.unpin(tab);
         } else if tab.popup.borrow().as_ref().is_some_and(|p| p.panel == panel) {
             self.close_popup(tab);
@@ -372,6 +490,10 @@ impl App {
 
     pub(crate) fn open_slide(self: &Rc<Self>, tab: &Rc<Tab>, panel: Panel, sticky: bool, timed: bool) {
         if self.pinned(tab) == Some(panel) {
+            return;
+        }
+        if self.windowed(tab, panel) {
+            self.open_window(tab, panel);
             return;
         }
         if tab.popup.borrow().as_ref().is_some_and(|p| p.panel != panel) {

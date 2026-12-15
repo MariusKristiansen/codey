@@ -90,6 +90,7 @@ struct Tab {
     secrets: secrets::SecretsState,
     plugpanel: plugpanel::PlugPanelState,
     popup: RefCell<Option<float::Popup>>,
+    panel_windows: RefCell<Vec<(float::Panel, gtk::Window)>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
     toast_height: Cell<i32>,
@@ -540,6 +541,7 @@ impl App {
             secrets: secrets::SecretsState::default(),
             plugpanel: plugpanel::PlugPanelState::default(),
             popup: RefCell::new(None),
+            panel_windows: RefCell::new(Vec::new()),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
             toast_height: Cell::new(0),
@@ -614,6 +616,18 @@ impl App {
                     app.toggle_panel(&tab, panel);
                 }
             });
+            let (weak_app, weak_tab) = (Rc::downgrade(self), Rc::downgrade(&tab));
+            let apart = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+            apart.connect_pressed(move |gesture, _, _, _| {
+                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    app.open_window(&tab, panel);
+                }
+            });
+            button.add_controller(apart);
+            if let Some(tip) = button.tooltip_text() {
+                button.set_tooltip_text(Some(&format!("{tip}\nRight-click: in a window of its own")));
+            }
         }
         {
             let weak_app = Rc::downgrade(self);
@@ -645,6 +659,17 @@ impl App {
         self.attach_slide_resize(&tab);
         if let Some(panel) = self.pinned(&tab) {
             self.show_pane(&tab, panel);
+        }
+        // Once the main window is up, so that they open over it.
+        let windowed: Vec<float::Panel> = tab.record.borrow().windowed.iter().filter_map(|n| float::Panel::from_name(n)).collect();
+        if !windowed.is_empty() {
+            let (weak_app, weak_tab) = (Rc::downgrade(self), Rc::downgrade(&tab));
+            glib::timeout_add_local_once(Duration::from_millis(400), move || {
+                let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
+                for panel in windowed {
+                    app.open_window(&tab, panel);
+                }
+            });
         }
         self.diff_refresh(&tab);
         self.spawn(&tab);
@@ -1043,6 +1068,9 @@ impl App {
             {
                 stage::mark_orphaned(&key);
             }
+        }
+        if let Some(tab) = self.tab_for_page(page) {
+            self.drop_panel_windows(&tab);
         }
         self.tabs.borrow_mut().retain(|t| &t.page != page);
         if !self.quitting.get() {
@@ -1569,6 +1597,13 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
             }
         });
     }
+    add_action(app, &window, "panel-window", |app| {
+        let Some(tab) = app.current_tab() else { return };
+        let shown = app.pinned(&tab).or_else(|| tab.popup.borrow().as_ref().map(float::Popup::panel));
+        if let Some(panel) = shown {
+            app.open_window(&tab, panel);
+        }
+    });
     add_action(app, &window, "toggle-plugins", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Plugins);

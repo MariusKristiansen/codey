@@ -173,7 +173,7 @@ impl App {
                             self.monitor(&tab, &entry);
                         }
                         self.js(&tab, &format!("codey.add({})", entry.to_js()));
-                        if !self.docked(&tab) && !tab.record.borrow().quiet {
+                        if !self.docked(&tab) && !self.windowed(&tab, Panel::Stage) && !tab.record.borrow().quiet {
                             match req["present"].as_str().unwrap_or("toast") {
                                 "quiet" => {}
                                 "popup" => self.open_popup(&tab, false),
@@ -883,7 +883,7 @@ impl App {
                 );
                 let mode = if self.docked(tab) {
                     "pinned"
-                } else if tab.popup.borrow().is_some() {
+                } else if tab.popup.borrow().is_some() || self.windowed(tab, Panel::Stage) {
                     "floating"
                 } else {
                     "hidden"
@@ -947,7 +947,9 @@ impl App {
                 }
             }
             "close" => {
-                if self.docked(tab) {
+                if self.windowed(tab, Panel::Stage) {
+                    self.close_window(tab, Panel::Stage);
+                } else if self.docked(tab) {
                     self.unpin(tab);
                 } else {
                     self.close_popup(tab);

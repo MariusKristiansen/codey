@@ -31,6 +31,12 @@ pub struct TabRecord {
     pub pinned: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_widths: BTreeMap<String, i32>,
+    /// The panels in windows of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windowed: Vec<String>,
+    /// The size of each panel's own window, as it last was.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub window_sizes: BTreeMap<String, (i32, i32)>,
     /// Repositories Claude edited files in, most recent first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<String>,
@@ -77,6 +83,8 @@ impl TabRecord {
             pane_width: None,
             pinned: None,
             panel_widths: BTreeMap::new(),
+            windowed: Vec::new(),
+            window_sizes: BTreeMap::new(),
             repos: Vec::new(),
             pending_note: None,
             transcript: None,
