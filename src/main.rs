@@ -5,8 +5,8 @@ mod context;
 mod codelink;
 mod cursor;
 mod demo;
+mod dock;
 mod doctor;
-mod fitbox;
 mod diff;
 mod files;
 mod gapview;
@@ -36,6 +36,7 @@ mod state;
 mod work;
 
 use adw::prelude::*;
+use panel::prelude::*;
 use gtk::{gdk, gio, glib};
 use state::{Config, Saved, TabRecord};
 use std::cell::{Cell, RefCell};
@@ -53,7 +54,6 @@ const APP_ID: &str = "io.github.codey";
 fn app_id() -> String {
     std::env::var("CODEY_APP_ID").unwrap_or_else(|_| APP_ID.to_string())
 }
-const TAB_DRAG_PREFIX: &str = "codey-tab:";
 const PALETTE: [&str; 16] = [
     "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
     "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
@@ -61,9 +61,8 @@ const PALETTE: [&str; 16] = [
 
 struct Tab {
     uid: String,
-    page: adw::TabPage,
+    page: dock::Page,
     term: vte::Terminal,
-    paned: gtk::Paned,
     pid: Cell<i32>,
     running: Cell<bool>,
     record: RefCell<TabRecord>,
@@ -86,13 +85,11 @@ struct Tab {
     missing_retries: Cell<u8>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
     overlay: gtk::Overlay,
-    panel_buttons: Vec<(float::Panel, gtk::Button)>,
     diff: diff::DiffState,
     files: files::FilesState,
     shell: shell::ShellState,
     secrets: secrets::SecretsState,
     plugpanel: plugpanel::PlugPanelState,
-    popup: RefCell<Option<float::Popup>>,
     toasts: RefCell<Option<webkit::WebView>>,
     toasts_ready: Cell<bool>,
     toast_height: Cell<i32>,
@@ -101,12 +98,13 @@ struct Tab {
     badges: RefCell<Vec<(String, String)>>,
 }
 
-/// One codey window. Tabs move between windows by dragging them (AdwTabView
-/// transfers the page with its terminal and stage); the tabs themselves live in
-/// `App::tabs`.
+/// One codey window: sessions in the center, panels docked around them; the
+/// sessions themselves live in `App::tabs`.
 struct Win {
-    window: adw::ApplicationWindow,
-    view: adw::TabView,
+    window: panel::DocumentWorkspace,
+    docked: dock::Docked,
+    panel_buttons: Vec<(float::Panel, gtk::Button)>,
+    saved_places: RefCell<Vec<state::PanelPlace>>,
     quiet_button: gtk::ToggleButton,
     restart_banner: adw::Banner,
     doctor_banner: adw::Banner,
@@ -179,7 +177,7 @@ fn title_for(record: &TabRecord) -> String {
 }
 
 impl App {
-    fn tab_for_page(&self, page: &adw::TabPage) -> Option<Rc<Tab>> {
+    fn tab_for_page(&self, page: &panel::Widget) -> Option<Rc<Tab>> {
         self.tabs.borrow().iter().find(|t| &t.page == page).cloned()
     }
 
@@ -197,26 +195,23 @@ impl App {
             .or_else(|| wins.first().cloned())
     }
 
-    fn win_of(&self, page: &adw::TabPage) -> Option<Rc<Win>> {
-        self.wins()
-            .into_iter()
-            .find(|w| (0..w.view.n_pages()).any(|i| &w.view.nth_page(i) == page))
-    }
-
-    fn win_of_view(&self, view: &adw::TabView) -> Option<Rc<Win>> {
-        self.wins().into_iter().find(|w| &w.view == view)
+    fn win_of(&self, page: &panel::Widget) -> Option<Rc<Win>> {
+        self.win_of_widget(page)
     }
 
     fn is_selected(&self, tab: &Tab) -> bool {
         self.win_of(&tab.page)
-            .is_some_and(|w| w.view.selected_page().as_ref() == Some(&tab.page))
+            .and_then(|w| self.selected_tab(&w))
+            .is_some_and(|t| std::ptr::eq(&*t, tab))
     }
 
     /// Switch to a tab and bring its window forward.
-    fn select(&self, tab: &Tab) {
+    fn select(self: &Rc<Self>, tab: &Rc<Tab>) {
         if let Some(w) = self.win_of(&tab.page) {
-            w.view.set_selected_page(&tab.page);
+            tab.page.raise();
+            self.set_current(&w, tab);
             w.window.present();
+            tab.term.grab_focus();
         }
     }
 
@@ -227,16 +222,11 @@ impl App {
     }
 
     fn close_tab(&self, tab: &Tab) {
-        if let Some(w) = self.win_of(&tab.page) {
-            w.view.close_page(&tab.page);
-        }
+        tab.page.force_close();
     }
 
     fn current_tab(&self) -> Option<Rc<Tab>> {
-        self.active_win()?
-            .view
-            .selected_page()
-            .and_then(|p| self.tab_for_page(&p))
+        self.selected_tab(&*self.active_win()?)
     }
 
     fn current_cwd(&self) -> String {
@@ -398,41 +388,11 @@ impl App {
 
         let gaps = gapview::GapView::new(&scrolled, &term);
         gaps.set_gaps(self.config.borrow().inline_gaps);
-        let paned = gtk::Paned::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .start_child(&gaps)
-            .resize_start_child(true)
-            .shrink_start_child(false)
-            .shrink_end_child(false)
-            .wide_handle(true)
-            .build();
-        paned.set_hexpand(true);
-        let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        strip.add_css_class("codey-panel-strip");
-        let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL
-            .into_iter()
-            .map(|panel| {
-                let (icon, tip) = match panel {
-                    float::Panel::Stage => ("codey-stage-symbolic", "Stage (Ctrl+Shift+P)"),
-                    float::Panel::Files => ("folder-symbolic", "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)"),
-                    float::Panel::Terminal => ("codey-terminal-symbolic", "Terminal (Ctrl+`)"),
-                    float::Panel::Secrets => ("codey-secrets-symbolic", "Secrets"),
-                    float::Panel::Plugins => ("codey-plugins-symbolic", "Plug-ins"),
-                };
-                let button = gtk::Button::builder().icon_name(icon).tooltip_text(tip).build();
-                button.add_css_class("flat");
-                button.add_css_class("codey-panel-button");
-                strip.append(&button);
-                (panel, button)
-            })
-            .collect();
-        let overlay = gtk::Overlay::builder().child(&paned).hexpand(true).build();
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        row.append(&overlay);
-        row.append(&strip);
-        let page = win.view.append(&row);
+        let overlay = gtk::Overlay::builder().child(&gaps).hexpand(true).vexpand(true).build();
+        let page = dock::Page::new(&overlay);
         page.set_title(&title_for(&record));
         page.set_tooltip(&record.cwd);
+        let place = record.place;
 
         let seq = self.tab_seq.get() + 1;
         self.tab_seq.set(seq);
@@ -440,15 +400,12 @@ impl App {
             uid: format!("{}-{seq}", std::process::id()),
             page: page.clone(),
             term: term.clone(),
-            paned,
             overlay,
-            panel_buttons: panel_buttons.clone(),
             diff: diff::DiffState::default(),
             files: files::FilesState::default(),
             shell: shell::ShellState::default(),
             secrets: secrets::SecretsState::default(),
             plugpanel: plugpanel::PlugPanelState::default(),
-            popup: RefCell::new(None),
             toasts: RefCell::new(None),
             toasts_ready: Cell::new(false),
             toast_height: Cell::new(0),
@@ -513,17 +470,6 @@ impl App {
                 }),
             );
         }
-        self.plugpanel_button(&tab);
-        for (panel, button) in &panel_buttons {
-            let weak_app = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(&tab);
-            let panel = *panel;
-            button.connect_clicked(move |_| {
-                if let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) {
-                    app.toggle_panel(&tab, panel);
-                }
-            });
-        }
         {
             let weak_app = Rc::downgrade(self);
             let weak_tab = Rc::downgrade(&tab);
@@ -536,25 +482,8 @@ impl App {
             });
             tab.term.add_controller(click);
         }
-        {
-            let weak_app = Rc::downgrade(self);
-            let weak_tab = Rc::downgrade(&tab);
-            tab.paned.connect_position_notify(move |paned| {
-                let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade()) else { return };
-                let Some(panel) = app.pinned(&tab) else { return };
-                if paned.width() <= 0 {
-                    return;
-                }
-                let w = paned.width() - paned.position();
-                if w > 200 && tab.record.borrow().panel_widths.get(panel.name()) != Some(&w) {
-                    tab.record.borrow_mut().panel_widths.insert(panel.name().into(), w);
-                }
-            });
-        }
-        self.attach_slide_resize(&tab);
-        if let Some(panel) = self.pinned(&tab) {
-            self.show_pane(&tab, panel);
-        }
+        self.add_session(win, &tab.page, place);
+        self.watch_session(&tab);
         self.diff_refresh(&tab);
         self.spawn(&tab);
 
@@ -623,8 +552,7 @@ impl App {
         term.add_controller(keys);
 
         if select {
-            win.view.set_selected_page(&page);
-            term.grab_focus();
+            self.select(&tab);
         }
         tab
     }
@@ -637,24 +565,22 @@ impl App {
         for w in self.wins() {
             let start = tabs.len();
             let mut sel = 0;
-            let current = w.view.selected_page();
-            for i in 0..w.view.n_pages() {
-                let page = w.view.nth_page(i);
+            let current = self.selected_tab(&w);
+            for (page, column, row) in w.docked.session_pages() {
                 let Some(t) = self.tab_for_page(&page).filter(|t| !t.record.borrow().demo) else {
                     continue;
                 };
-                if Some(&page) == current.as_ref() {
+                if current.as_ref().is_some_and(|c| Rc::ptr_eq(c, &t)) {
                     sel = tabs.len() - start;
                 }
-                tabs.push(t.record.borrow().clone());
+                let mut record = t.record.borrow().clone();
+                record.place = Some((column, row));
+                tabs.push(record);
             }
             if active.as_ref().is_some_and(|a| Rc::ptr_eq(a, &w)) {
                 selected = start + sel;
             }
-            windows.push(state::SavedWindow { tabs: tabs.len() - start, selected: sel });
-        }
-        if windows.len() < 2 {
-            windows.clear();
+            windows.push(state::SavedWindow { tabs: tabs.len() - start, selected: sel, dock: Some(w.docked.layout()) });
         }
         Saved { tabs, selected, windows }
     }
@@ -930,7 +856,7 @@ impl App {
     }
 
     /// A tab's page was closed: stop its claude and drop it.
-    fn forget_tab(&self, page: &adw::TabPage) {
+    fn forget_tab(self: &Rc<Self>, page: &panel::Widget) {
         let closed: Vec<Rc<Tab>> = self.tabs.borrow().iter().filter(|t| &t.page == page).cloned().collect();
         for tab in &closed {
             let pid = tab.pid.get();
@@ -956,6 +882,25 @@ impl App {
         self.tabs.borrow_mut().retain(|t| &t.page != page);
         if !self.quitting.get() {
             self.save_if_changed();
+            self.close_empty_windows();
+        }
+    }
+
+    /// A window whose last session was closed or moved away goes too; the
+    /// last window closing ends codey.
+    fn close_empty_windows(self: &Rc<Self>) {
+        for win in self.wins() {
+            if !win.docked.session_pages().is_empty() {
+                continue;
+            }
+            if self.wins().len() > 1 {
+                self.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
+                let window = win.window.clone();
+                glib::idle_add_local_once(move || window.close());
+                self.save_if_changed();
+            } else {
+                win.window.close();
+            }
         }
     }
 
@@ -963,7 +908,7 @@ impl App {
     /// tabs stay saved for the next start.
     fn quit_all_later(&self) {
         self.quitting.set(true);
-        let windows: Vec<adw::ApplicationWindow> = self.wins().iter().map(|w| w.window.clone()).collect();
+        let windows: Vec<adw::ApplicationWindow> = self.wins().iter().map(|w| w.window.clone().upcast()).collect();
         glib::timeout_add_local_once(Duration::from_millis(300), move || {
             for w in windows {
                 w.close();
@@ -1097,7 +1042,7 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     {
         saved.windows.clone()
     } else {
-        vec![state::SavedWindow { tabs: saved.tabs.len(), selected: saved.selected }]
+        vec![state::SavedWindow { tabs: saved.tabs.len(), selected: saved.selected, dock: None }]
     };
     let mut records = saved.tabs.iter().cloned();
     for slot in &layout {
@@ -1107,9 +1052,17 @@ fn build(gapp: &adw::Application) -> Rc<App> {
             .take(slot.tabs)
             .map(|r| app.open_tab_in(&win, r, false))
             .collect();
+        match &slot.dock {
+            Some(layout) => app.restore_layout(&win, layout),
+            None => {
+                let pinned = tabs.get(slot.selected).or(tabs.first()).and_then(|t| t.record.borrow().pinned.clone());
+                if let Some(panel) = pinned.as_deref().and_then(float::Panel::from_name) {
+                    app.show_panel(&win, panel);
+                }
+            }
+        }
         if let Some(t) = tabs.get(slot.selected).or(tabs.first()) {
-            win.view.set_selected_page(&t.page);
-            t.term.grab_focus();
+            app.select(t);
         }
     }
     if saved.tabs.is_empty() {
@@ -1143,16 +1096,10 @@ fn build(gapp: &adw::Application) -> Rc<App> {
     app
 }
 
-/// A codey window: header with the tab strip, banners, and the tab view.
+/// A codey window: header, banners, the docks with the sessions in the center,
+/// and the panel strip.
 /// `size` is the new window's size (a dragged-out tab takes its old window's).
 fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
-    let view = adw::TabView::new();
-    let tab_bar = adw::TabBar::builder()
-        .view(&view)
-        .autohide(false)
-        .expand_tabs(false)
-        .build();
-
     let header = adw::HeaderBar::new();
     header.add_css_class("codey-header");
     let quiet_button = gtk::ToggleButton::builder()
@@ -1161,57 +1108,21 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .build();
     header.set_show_start_title_buttons(false);
     header.set_show_end_title_buttons(false);
-    tab_bar.add_css_class("codey-tabs");
-    tab_bar.set_valign(gtk::Align::Fill);
     let tab_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tab_row.set_hexpand(true);
     tab_row.set_valign(gtk::Align::Fill);
     let side_end = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     side_end.add_css_class("codey-side");
     side_end.add_css_class("codey-side-end");
-    let grip = gtk::Box::builder()
-        .width_request(18)
-        .height_request(22)
-        .valign(gtk::Align::Center)
-        .margin_start(8)
-        .margin_end(6)
-        .tooltip_text("Drag here to move the window")
-        .build();
-    grip.add_css_class("codey-grip");
-    grip.set_cursor_from_name(Some("grab"));
-    tab_row.append(&grip);
-    let tab_fit = {
-        let view = view.clone();
-        let bar = tab_bar.clone();
-        fitbox::FitBox::new(&tab_bar, move || {
-            let tab = fitbox::first_by_css_name(bar.upcast_ref(), "tab");
-            let natural = tab.map_or(menu::TAB_WIDTH, |t| t.measure(gtk::Orientation::Horizontal, -1).1);
-            view.n_pages() * (menu::TAB_WIDTH - natural).max(0)
-        })
-    };
     let tab_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    tab_frame.add_css_class("codey-tabframe");
-    tab_frame.set_overflow(gtk::Overflow::Hidden);
     tab_frame.set_hexpand(true);
-    tab_frame.append(&tab_fit);
     tab_row.append(&tab_frame);
-    view.connect_n_pages_notify(move |_| {
-        let start = std::time::Instant::now();
-        tab_fit.add_tick_callback(move |w, _| {
-            w.queue_resize();
-            if start.elapsed() < std::time::Duration::from_millis(500) {
-                glib::ControlFlow::Continue
-            } else {
-                glib::ControlFlow::Break
-            }
-        });
-    });
     let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     tab_actions.set_valign(gtk::Align::Center);
     tab_actions.set_margin_start(0);
     tab_actions.set_margin_end(2);
     tab_frame.append(&tab_actions);
-    let tab_list = menu::tab_list(&view);
+    let tab_list = menu::tab_list(app);
     tab_list.set_valign(gtk::Align::Center);
     tab_list.set_margin_start(6);
     tab_list.set_has_frame(false);
@@ -1240,16 +1151,42 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .button_label("Details")
         .revealed(false)
         .build();
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.add_top_bar(&restart_banner);
-    toolbar.add_top_bar(&doctor_banner);
-    toolbar.set_content(Some(&view));
+    let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    top.append(&header);
+    top.append(&restart_banner);
+    top.append(&doctor_banner);
 
     let (width, height) = size.unwrap_or((1200, 800));
+    let ws: panel::DocumentWorkspace = glib::Object::builder()
+        .property("application", &app.gapp)
+        .property("title", "codey")
+        .property("default-width", width)
+        .property("default-height", height)
+        .build();
+    panel::prelude::DocumentWorkspaceExt::set_titlebar(&ws, &top);
+    let docked = dock::Docked::new(&ws);
+    let window: adw::ApplicationWindow = ws.clone().upcast();
+    let inner = window.content().expect("the workspace has its content");
+    window.set_content(None::<&gtk::Widget>);
+    let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    strip.add_css_class("codey-panel-strip");
+    let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL
+        .into_iter()
+        .map(|panel| {
+            let button = gtk::Button::builder().icon_name(panel.icon()).tooltip_text(panel.tip()).build();
+            button.add_css_class("flat");
+            button.add_css_class("codey-panel-button");
+            strip.append(&button);
+            (panel, button)
+        })
+        .collect();
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    inner.set_hexpand(true);
+    body.append(&inner);
+    body.append(&strip);
     let pointer = cursor::Pointer::new();
     let layers = gtk::Overlay::new();
-    layers.set_child(Some(&toolbar));
+    layers.set_child(Some(&body));
     let caption = gtk::Label::new(None);
     caption.add_css_class("codey-caption");
     caption.set_halign(gtk::Align::Center);
@@ -1260,17 +1197,13 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     caption.set_justify(gtk::Justification::Center);
     layers.add_overlay(&caption);
     layers.add_overlay(pointer.widget());
-    let window = adw::ApplicationWindow::builder()
-        .application(&app.gapp)
-        .title("codey")
-        .default_width(width)
-        .default_height(height)
-        .content(&layers)
-        .build();
+    window.set_content(Some(&layers));
 
     let win = Rc::new(Win {
-        window: window.clone(),
-        view: view.clone(),
+        window: ws.clone(),
+        docked,
+        panel_buttons: panel_buttons.clone(),
+        saved_places: RefCell::new(Vec::new()),
         quiet_button: quiet_button.clone(),
         restart_banner: restart_banner.clone(),
         doctor_banner: doctor_banner.clone(),
@@ -1279,6 +1212,22 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         badges,
     });
     app.windows.borrow_mut().push(win.clone());
+    app.watch_dock(&win);
+    app.plugpanel_button(&win);
+    for (panel, button) in &panel_buttons {
+        let (wa, ww) = (Rc::downgrade(app), Rc::downgrade(&win));
+        let panel = *panel;
+        button.connect_clicked(move |_| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            if panel == float::Panel::Stage
+                && let Some(t) = app.selected_tab(&win)
+                && t.store.borrow().is_none()
+            {
+                app.load_store(&t);
+            }
+            app.toggle_dock_panel(&win, panel);
+        });
+    }
 
     let weak = Rc::downgrade(app);
     doctor_banner.connect_button_clicked(move |_| {
@@ -1303,12 +1252,12 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     tabs_action.connect_activate(move |_, _| tl.popup());
     window.add_action(&tabs_action);
     let weak = Rc::downgrade(app);
-    let weak_view = view.downgrade();
+    let weak_win = Rc::downgrade(&win);
     quiet_button.connect_toggled(move |b| {
         b.set_tooltip_text(Some(float::quiet_hint(b.is_active())));
-        if let (Some(app), Some(view)) = (weak.upgrade(), weak_view.upgrade())
+        if let (Some(app), Some(win)) = (weak.upgrade(), weak_win.upgrade())
             && !app.syncing_button.get()
-            && let Some(t) = view.selected_page().and_then(|p| app.tab_for_page(&p))
+            && let Some(t) = app.selected_tab(&win)
         {
             t.record.borrow_mut().quiet = b.is_active();
             app.save_if_changed();
@@ -1389,129 +1338,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     add_action(app, &window, "zoom-reset", |app| app.zoom(1.0));
     app.add_menu_actions(&window, &main_menu);
 
-    let weak = Rc::downgrade(app);
-    view.connect_close_page(move |view, page| {
-        view.close_page_finish(page, true);
-        if let Some(app) = weak.upgrade() {
-            app.forget_tab(page);
-        }
-        glib::Propagation::Stop
-    });
-
-    // Dropping a tab outside every tab strip opens it in a new window.
-    let weak = Rc::downgrade(app);
-    let weak_window = window.downgrade();
-    view.connect_create_window(move |_| {
-        let app = weak.upgrade()?;
-        let size = weak_window.upgrade().map(|w| (w.width(), w.height()));
-        let win = make_window(&app, size);
-        win.window.present();
-        Some(win.view.clone())
-    });
-
-    // libadwaita only drags tabs out of a strip holding two or more, so a
-    // window's only tab gets its own drag: drop it on another window's tab
-    // area to move it there.
-    let drag = gtk::DragSource::new();
-    drag.set_actions(gdk::DragAction::MOVE);
-    let only_one = |n: u32| if n == 1 { gtk::PropagationPhase::Capture } else { gtk::PropagationPhase::None };
-    drag.set_propagation_phase(only_one(view.n_pages() as u32));
-    {
-        let drag = drag.clone();
-        view.connect_n_pages_notify(move |view| drag.set_propagation_phase(only_one(view.n_pages() as u32)));
-    }
-    let weak = Rc::downgrade(app);
-    let weak_view = view.downgrade();
-    drag.connect_prepare(move |source, x, y| {
-        let (app, view) = (weak.upgrade()?, weak_view.upgrade()?);
-        if view.n_pages() != 1 || !source.widget().is_some_and(|bar| on_tab(&bar, x, y)) {
-            return None;
-        }
-        let tab = app.tab_for_page(&view.nth_page(0))?;
-        if let Some(w) = source.widget().and_then(|bar| fitbox::first_by_css_name(&bar, "tab")) {
-            source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 0, 0);
-        }
-        Some(gdk::ContentProvider::for_value(&format!("{TAB_DRAG_PREFIX}{}", tab.uid).to_value()))
-    });
-    // Claim the press at once (except on the close button), so libadwaita's
-    // reorder gesture can't take it before the drag passes its threshold.
-    let claim = gtk::GestureDrag::new();
-    claim.set_propagation_phase(drag.propagation_phase());
-    claim.group_with(&drag);
-    {
-        let claim = claim.clone();
-        view.connect_n_pages_notify(move |view| claim.set_propagation_phase(only_one(view.n_pages() as u32)));
-    }
-    claim.connect_drag_begin(|g, x, y| {
-        if g.widget().is_some_and(|bar| on_tab(&bar, x, y)) {
-            g.set_state(gtk::EventSequenceState::Claimed);
-        }
-    });
-    tab_bar.add_controller(drag);
-    tab_bar.add_controller(claim);
-
-    let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::MOVE);
-    let weak = Rc::downgrade(app);
-    let weak_view = view.downgrade();
-    drop.connect_drop(move |_, value, _, _| {
-        let (Some(app), Some(view)) = (weak.upgrade(), weak_view.upgrade()) else { return false };
-        let Some(uid) = value.get::<String>().ok().and_then(|v| v.strip_prefix(TAB_DRAG_PREFIX).map(str::to_string)) else {
-            return false;
-        };
-        let Some(tab) = app.tab_by_uid(&uid) else { return false };
-        let Some(from) = app.win_of(&tab.page) else { return false };
-        if from.view == view {
-            return false;
-        }
-        from.view.transfer_page(&tab.page, &view, view.n_pages());
-        app.select(&tab);
-        true
-    });
-    tab_frame.add_controller(drop);
-
-    // A window whose last tab was closed or dragged away goes too; the last
-    // window closing ends codey.
-    let weak = Rc::downgrade(app);
-    view.connect_page_detached(move |view, _, _| {
-        let Some(app) = weak.upgrade() else { return };
-        if view.n_pages() > 0 || app.quitting.get() {
-            return;
-        }
-        let Some(win) = app.win_of_view(view) else { return };
-        if app.wins().len() > 1 {
-            app.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
-            let window = win.window.clone();
-            glib::idle_add_local_once(move || window.close());
-            app.save_if_changed();
-        } else {
-            win.window.close();
-        }
-    });
-
-    let weak = Rc::downgrade(app);
-    view.connect_page_attached(move |_, page, _| {
-        if let Some(app) = weak.upgrade() {
-            if let Some(t) = app.tab_for_page(page) {
-                t.term.grab_focus();
-            }
-            app.sync_quiet_button();
-            app.save_if_changed();
-        }
-    });
-
-    let weak = Rc::downgrade(app);
-    view.connect_selected_page_notify(move |view| {
-        if let (Some(app), Some(page)) = (weak.upgrade(), view.selected_page()) {
-            page.set_needs_attention(false);
-            if let Some(t) = app.tab_for_page(&page) {
-                t.term.grab_focus();
-            }
-            app.sync_quiet_button();
-            app.sync_badges();
-            app.save_if_changed();
-        }
-    });
-
     // Closing the last window quits (tabs stay saved for the next start);
     // closing another window closes its tabs.
     let weak = Rc::downgrade(app);
@@ -1529,9 +1355,8 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
             return glib::Propagation::Proceed;
         }
         app.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
-        let pages: Vec<adw::TabPage> = (0..win.view.n_pages()).map(|i| win.view.nth_page(i)).collect();
-        for page in pages {
-            win.view.close_page(&page);
+        for (page, _, _) in win.docked.session_pages() {
+            page.force_close();
         }
         app.save_if_changed();
         glib::Propagation::Proceed
@@ -1541,23 +1366,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     win
 }
 
-/// Whether a point in the tab bar is on a tab, but not on its close button.
-fn on_tab(bar: &gtk::Widget, x: f64, y: f64) -> bool {
-    let mut w = bar.pick(x, y, gtk::PickFlags::DEFAULT);
-    let mut tab = false;
-    while let Some(widget) = w {
-        if &widget == bar {
-            break;
-        }
-        match widget.css_name().as_str() {
-            "button" => return false,
-            "tab" => tab = true,
-            _ => {}
-        }
-        w = widget.parent();
-    }
-    tab
-}
 
 fn install_icons(display: &gdk::Display) {
     let base = std::env::var("XDG_STATE_HOME")
@@ -1571,8 +1379,6 @@ fn install_icons(display: &gdk::Display) {
         ("codey-terminal-symbolic.svg", include_str!("../assets/icon/codey-terminal-symbolic.svg")),
         ("codey-secrets-symbolic.svg", include_str!("../assets/icon/codey-secrets-symbolic.svg")),
         ("codey-plugins-symbolic.svg", include_str!("../assets/icon/codey-plugins-symbolic.svg")),
-        ("codey-pin-symbolic.svg", include_str!("../assets/icon/codey-pin-symbolic.svg")),
-        ("codey-pin-on-symbolic.svg", include_str!("../assets/icon/codey-pin-on-symbolic.svg")),
     ] {
         let _ = std::fs::write(dir.join(name), svg);
     }

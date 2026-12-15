@@ -14,6 +14,7 @@ onig = { version = "6", default-features = false }
 libc = "0.2"
 futures-channel = "0.3"
 webkit = { package = "webkit6", version = "0.6", features = ["v2_48"] }
+panel = { package = "libpanel", version = "0.7", features = ["v1_8"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 syntect = { version = "5", default-features = false, features = ["html", "parsing", "regex-onig"] }
 minisign-verify = "0.2"
