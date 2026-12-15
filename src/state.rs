@@ -12,6 +12,12 @@ pub struct TabRecord {
     pub args: Vec<String>,
     #[serde(default)]
     pub name: Option<String>,
+    /// The tab's colour, one of the theme's tab colours by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// A character or two shown before the tab's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glyph: Option<String>,
     #[serde(default)]
     pub media: Option<String>,
     #[serde(default, skip_serializing)]
@@ -61,6 +67,8 @@ impl TabRecord {
             session_id: None,
             args,
             name: None,
+            color: None,
+            glyph: None,
             media: None,
             pane_open: false,
             quiet: false,
@@ -119,6 +127,14 @@ pub struct PanelPlace {
 #[serde(default)]
 pub struct Config {
     pub font: String,
+    /// The theme's name: a built-in one or a file in ~/.config/codey/themes.
+    pub theme: String,
+    /// How tabs are drawn: "attached", "pill" or "underline"; empty for the theme's own.
+    pub tab_style: String,
+    /// How solid the terminal's background is, 0.3 to 1.
+    pub opacity: f64,
+    /// Hides the top bar until the pointer comes to the window's top edge.
+    pub hide_top_bar: bool,
     pub claude_args: Vec<String>,
     pub new_tab_folder: String,
     pub check_updates: bool,
@@ -138,6 +154,10 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             font: "Monospace 11".into(),
+            theme: crate::theme::DEFAULT.into(),
+            tab_style: String::new(),
+            opacity: 1.0,
+            hide_top_bar: false,
             claude_args: vec!["--enable-auto-mode".into()],
             new_tab_folder: String::new(),
             check_updates: true,
@@ -263,6 +283,10 @@ pub fn home_dir() -> String {
 }
 
 impl Config {
+    pub fn opacity(&self) -> f64 {
+        if self.opacity.is_finite() { self.opacity.clamp(0.3, 1.0) } else { 1.0 }
+    }
+
     /// Where new tabs start: the configured folder, or home when unset or gone.
     pub fn new_tab_dir(&self) -> String {
         let dir = self.new_tab_folder.trim();

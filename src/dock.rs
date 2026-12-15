@@ -113,7 +113,9 @@ impl Docked {
         dock.set_end_width(560);
         dock.set_top_height(240);
         dock.set_bottom_height(280);
-        Docked { dock, grid: ws.grid(), panels, current: RefCell::new(Weak::new()), transient: RefCell::new(None) }
+        let grid = ws.grid();
+        grid.add_css_class("codey-tabs");
+        Docked { dock, grid, panels, current: RefCell::new(Weak::new()), transient: RefCell::new(None) }
     }
 
     pub fn page(&self, panel: Panel) -> panel::Widget {

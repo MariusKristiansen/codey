@@ -69,6 +69,50 @@ impl PanelPage {
     }
 }
 
+thread_local! {
+    static THEMED_PAGES: std::cell::RefCell<Vec<gtk::glib::WeakRef<webkit::UserContentManager>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static THEME_SHEETS: std::cell::RefCell<Vec<webkit::UserStyleSheet>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn theme_sheets(ucm: &webkit::UserContentManager) {
+    ucm.remove_all_style_sheets();
+    THEME_SHEETS.with(|sheets| {
+        for sheet in sheets.borrow().iter() {
+            ucm.add_style_sheet(sheet);
+        }
+    });
+}
+
+/// Has a page of codey's own follow the theme, now and when it changes.
+pub fn themed_page(ucm: &webkit::UserContentManager) {
+    use gtk::prelude::ObjectExt;
+    theme_sheets(ucm);
+    THEMED_PAGES.with(|pages| pages.borrow_mut().push(ucm.downgrade()));
+}
+
+/// Sets what codey's pages take from the theme: `vars` for the page itself,
+/// `code` for highlighted code in it and in the frames it shows.
+pub fn set_page_theme(vars: Option<&str>, code: Option<&str>) {
+    use webkit::{UserContentInjectedFrames as Frames, UserStyleLevel, UserStyleSheet};
+    let mut sheets = Vec::new();
+    if let Some(vars) = vars {
+        sheets.push(UserStyleSheet::new(vars, Frames::TopFrame, UserStyleLevel::User, &[], &[]));
+    }
+    if let Some(code) = code {
+        sheets.push(UserStyleSheet::new(code, Frames::AllFrames, UserStyleLevel::User, &[], &[]));
+    }
+    THEME_SHEETS.with(|s| *s.borrow_mut() = sheets);
+    THEMED_PAGES.with(|pages| {
+        pages.borrow_mut().retain(|weak| match weak.upgrade() {
+            Some(ucm) => {
+                theme_sheets(&ucm);
+                true
+            }
+            None => false,
+        });
+    });
+}
+
 /// Writes a panel page to the state directory, with the shared header style,
 /// and returns its URL.
 pub fn install_page(file: &str, html: &str) -> String {
@@ -137,6 +181,7 @@ fn toast_js(tab: &Tab, script: &str) {
 impl App {
     pub(crate) fn new_panel_page(self: &Rc<Self>, tab: &Rc<Tab>, uri: &str, on_message: OnMessage) -> Rc<PanelPage> {
         let ucm = webkit::UserContentManager::new();
+        themed_page(&ucm);
         ucm.register_script_message_handler("codey", None);
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
