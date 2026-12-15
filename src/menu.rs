@@ -105,8 +105,7 @@ pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style
         ".codey-shell {{ background-color: alpha({bg}, {opacity}); }}\n\
         headerbar.codey-header {{ background-color: @headerbar_bg_color; }}\n"
     );
-    // Where a tab's own colour is drawn as a line: along the top, or the bottom.
-    let line = match style {
+    match style {
         "pill" => {
             css += &format!(
                 ".codey-tabs tabbox > tabboxchild {{ border-radius: {r}px; }}\n\
@@ -114,7 +113,6 @@ pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style
                 {SELECTED} {{ background-color: {bg}; color: {fg}; }}\n",
                 h.saturating_sub(8).max(20)
             );
-            "0 2px"
         }
         "underline" => {
             css += &format!(
@@ -122,7 +120,6 @@ pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style
                 .codey-tabs tab {{ min-height: {h}px; margin: 0 1px; border: none; border-radius: 0; background-color: transparent; }}\n\
                 {SELECTED} {{ background-color: alpha(currentColor, 0.07); box-shadow: inset 0 -2px {accent}; }}\n"
             );
-            "0 -2px"
         }
         _ => {
             css += &format!(
@@ -130,16 +127,7 @@ pub fn theme_css(display: &gtk::gdk::Display, theme: &crate::theme::Theme, style
                 .codey-tabs tab {{ min-height: {h}px; border-radius: {r}px {r}px 0 0; }}\n\
                 {SELECTED} {{ background-color: alpha({bg}, {opacity}); color: {fg}; }}\n"
             );
-            "0 3px"
         }
-    };
-    for (name, index) in crate::theme::TAB_COLOURS {
-        let c = &theme.palette[index];
-        css += &format!(
-            ".codey-tabs tab.codey-tab-{name} {{ background-color: alpha({c}, 0.14); box-shadow: inset {line} alpha({c}, 0.6); }}\n\
-            .codey-tabs tab.codey-tab-{name}:hover {{ background-color: alpha({c}, 0.24); }}\n\
-            .codey-tabs tab.codey-tab-{name}:selected {{ background-color: alpha({c}, 0.4); box-shadow: inset {line} {c}; }}\n"
-        );
     }
     if !theme.is_default() {
         css += &format!(

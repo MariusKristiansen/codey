@@ -266,7 +266,7 @@ A theme can also shape the tabs and name the colour that marks things:
 
 `style` is `attached` (joined to the terminal, the default), `pill` or `underline`. **Settings → Terminal → Tabs** overrides the theme's style.
 
-**A tab's colour and glyph.** Right-click a tab to give it one of the theme's six colours, or a glyph: a character or two before its name, such as `★`, an emoji or a Nerd Font icon. Both are saved with the tab.
+**A tab's colour and glyph.** Right-click a tab to give it one of the theme's six colours, shown as a dot before its name, or a glyph: a character or two before its name, such as `★`, an emoji or a Nerd Font icon. Both are saved with the tab.
 
 **Opacity.** Settings → Terminal → Opacity makes the terminal's background see-through, down to 30 %; the top bar and the panels stay solid. Blur behind the window is the compositor's to add (in KDE, the Blur desktop effect).
 

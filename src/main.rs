@@ -104,7 +104,6 @@ struct Tab {
 struct Win {
     window: adw::ApplicationWindow,
     view: adw::TabView,
-    tab_bar: adw::TabBar,
     toolbar: adw::ToolbarView,
     header: adw::HeaderBar,
     /// Counts pointer moves in and out of the top bar, so a late hide can tell it is stale.
@@ -404,31 +403,20 @@ impl App {
         let code = highlight::set_theme(themed);
         float::set_page_theme(themed.map(|t| t.page_vars(true)).as_deref(), code.as_deref());
         *self.theme.borrow_mut() = theme;
+        self.sync_tab_colors();
     }
 
-    /// Gives each tab in the bar the class of its colour. The bar's tabs are
-    /// libadwaita's own widgets, found by their CSS name and matched to their
-    /// pages by their `page` property, or by their order without it.
-    pub(crate) fn sync_tab_colors(&self) {
-        for win in self.wins() {
-            let mut widgets = Vec::new();
-            fitbox::all_by_css_name(win.tab_bar.upcast_ref(), "tab", &mut widgets);
-            for (i, widget) in widgets.iter().enumerate() {
-                let page = if widget.find_property("page").is_some() {
-                    widget.property::<Option<adw::TabPage>>("page")
-                } else {
-                    (i < win.view.n_pages() as usize).then(|| win.view.nth_page(i as i32))
-                };
-                let colour = page.and_then(|p| self.tab_for_page(&p)).and_then(|t| t.record.borrow().color.clone());
-                for (name, _) in theme::TAB_COLOURS {
-                    let class = format!("codey-tab-{name}");
-                    if colour.as_deref() == Some(name) {
-                        widget.add_css_class(&class);
-                    } else {
-                        widget.remove_css_class(&class);
-                    }
-                }
-            }
+    /// The dot that shows a tab's colour, in the theme's shade of it.
+    fn tab_dot(&self, record: &TabRecord) -> Option<gdk::Texture> {
+        let colour = record.color.as_deref()?;
+        let (_, index) = theme::TAB_COLOURS.iter().find(|(name, _)| *name == colour)?;
+        Some(theme::dot(&self.theme.borrow().palette[*index]))
+    }
+
+    /// Gives each tab its colour's dot as its icon.
+    fn sync_tab_colors(&self) {
+        for tab in self.tabs.borrow().iter() {
+            tab.page.set_icon(self.tab_dot(&tab.record.borrow()).as_ref());
         }
     }
 
@@ -534,6 +522,7 @@ impl App {
         row.append(&strip);
         let page = win.view.append(&row);
         page.set_title(&title_for(&record));
+        page.set_icon(self.tab_dot(&record).as_ref());
         page.set_tooltip(&record.cwd);
 
         let seq = self.tab_seq.get() + 1;
@@ -773,7 +762,6 @@ impl App {
     }
 
     fn poll(&self) {
-        self.sync_tab_colors();
         let keep: Vec<i32> = self
             .tabs
             .borrow()
@@ -1433,7 +1421,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     let win = Rc::new(Win {
         window: window.clone(),
         view: view.clone(),
-        tab_bar: tab_bar.clone(),
         toolbar: toolbar.clone(),
         header: header.clone(),
         bar_turn: Cell::new(0),

@@ -251,6 +251,24 @@ pub fn rgb(colour: &str) -> (u8, u8, u8) {
     gtk::gdk::RGBA::parse(colour).map_or((0, 0, 0), |c| (part(c.red()), part(c.green()), part(c.blue())))
 }
 
+/// A filled circle in that colour, the icon of a coloured tab.
+pub fn dot(colour: &str) -> gtk::gdk::Texture {
+    use gtk::prelude::*;
+    const SIZE: usize = 32;
+    let (r, g, b) = rgb(colour);
+    let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let centre = (SIZE as f32 - 1.0) / 2.0;
+            let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
+            let alpha = (10.5 - distance).clamp(0.0, 1.0);
+            pixels.extend([r, g, b, (alpha * 255.0) as u8]);
+        }
+    }
+    let bytes = gtk::glib::Bytes::from_owned(pixels);
+    gtk::gdk::MemoryTexture::new(SIZE as i32, SIZE as i32, gtk::gdk::MemoryFormat::R8g8b8a8, &bytes, SIZE * 4).upcast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
