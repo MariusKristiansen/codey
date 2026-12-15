@@ -34,6 +34,16 @@ pub struct PlugPanelState {
     due: Cell<Option<Instant>>,
 }
 
+/// A button a plug-in put on a row.
+#[derive(Clone)]
+struct Action {
+    row: String,
+    title: String,
+    id: String,
+    label: String,
+    confirm: Option<String>,
+}
+
 fn button(icon: &str, tip: &str) -> gtk::Button {
     let b = gtk::Button::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center).build();
     b.add_css_class("flat");
@@ -287,6 +297,55 @@ impl App {
         *state.shown.borrow_mut() = Some((name.to_string(), view.to_string(), answer));
     }
 
+    /// A row's button was clicked: asks first when the action has a `confirm` text.
+    fn plugpanel_action(self: &Rc<Self>, tab: &Rc<Tab>, button: &gtk::Button, act: &Action) {
+        let Some(confirm) = &act.confirm else { return self.plugpanel_act(tab, button, act) };
+        let dialog = adw::AlertDialog::new(Some(&format!("{} {}?", act.label, act.title)), Some(confirm));
+        dialog.add_responses(&[("cancel", "Cancel"), ("go", &act.label)]);
+        dialog.set_response_appearance("go", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        let (wa, wt, clicked, act) = (Rc::downgrade(self), Rc::downgrade(tab), button.clone(), act.clone());
+        dialog.connect_response(Some("go"), move |_, _| {
+            if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
+                app.plugpanel_act(&tab, &clicked, &act);
+            }
+        });
+        dialog.present(Some(button));
+    }
+
+    /// Sends the `action` request, shows its answer and asks for the panel again.
+    fn plugpanel_act(self: &Rc<Self>, tab: &Rc<Tab>, button: &gtk::Button, act: &Action) {
+        let Some((name, view)) = tab.plugpanel.shown.borrow().as_ref().map(|(n, v, _)| (n.clone(), v.clone())) else { return };
+        let Some((runner, _, _)) = self.panel_plugins().into_iter().find(|(r, _, _)| r.name == name) else { return };
+        button.set_sensitive(false);
+        let request = json!({ "request": "action", "view": view, "row": act.row, "action": act.id, "cwd": tab.record.borrow().cwd });
+        let roots = self.tab_roots(tab);
+        let (wa, wt, button, what) = (Rc::downgrade(self), Rc::downgrade(tab), button.clone(), format!("{} {}", act.label, act.title));
+        glib::spawn_future_local(async move {
+            let answer = gio::spawn_blocking(move || {
+                let mut request = request;
+                request["context"] = plugin::context(&roots);
+                runner.call(&request)
+            })
+            .await
+            .unwrap_or_else(|_| Err("the plug-in call failed".into()));
+            button.set_sensitive(true);
+            let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) else { return };
+            match answer {
+                Ok(a) => {
+                    if let (Some(text), Some(p)) = (a["text"].as_str(), tab.plugpanel.panel.borrow().as_ref()) {
+                        p.summary.set_label(text);
+                        p.summary.set_visible(true);
+                        set_tone(&p.summary, a["tone"].as_str());
+                    }
+                }
+                Err(e) => adw::AlertDialog::new(Some(&format!("{what} failed")), Some(&e)).present(Some(&button)),
+            }
+            app.plugpanel_refresh(&tab);
+        });
+    }
+
     /// A group or a row: one line, opening to its `rows` when it has any.
     fn plugpanel_node(self: &Rc<Self>, tab: &Rc<Tab>, node: &Value, path: &str, group: bool) -> gtk::Widget {
         let s = |k: &str| node[k].as_str().unwrap_or_default();
@@ -328,6 +387,27 @@ impl App {
                 }
             });
             line.append(&add);
+        }
+        for action in node["actions"].as_array().into_iter().flatten() {
+            let (Some(id), Some(label)) = (action["id"].as_str(), action["label"].as_str()) else { continue };
+            let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
+            b.add_css_class("flat");
+            b.add_css_class("codey-plug-action");
+            b.set_tooltip_text(action["tip"].as_str());
+            let act = Action {
+                row: node["id"].as_str().unwrap_or(s("title")).to_string(),
+                title: s("title").to_string(),
+                id: id.to_string(),
+                label: label.to_string(),
+                confirm: action["confirm"].as_str().map(str::to_string),
+            };
+            let (wa, wt) = (Rc::downgrade(self), Rc::downgrade(tab));
+            b.connect_clicked(move |b| {
+                if let (Some(app), Some(tab)) = (wa.upgrade(), wt.upgrade()) {
+                    app.plugpanel_action(&tab, b, &act);
+                }
+            });
+            line.append(&b);
         }
         let rows: Vec<&Value> = node["rows"].as_array().into_iter().flatten().collect();
         if rows.is_empty() && !group {
