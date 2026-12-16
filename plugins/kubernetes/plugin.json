@@ -1,0 +1,7 @@
+{
+  "name": "kubernetes",
+  "description": "Kubernetes clusters, read-only, through kubectl",
+  "run": ["python3", "kubernetes.py"],
+  "requires": [["kubectl", "version", "--client"]],
+  "timeout": 45
+}
