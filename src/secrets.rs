@@ -105,11 +105,13 @@ impl App {
         }
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         head.add_css_class("codey-secrets-head");
-        let title = gtk::Label::builder().label("Secrets").hexpand(true).xalign(0.0).build();
+        let title = gtk::Label::builder().label("Secrets").xalign(0.0).build();
         title.add_css_class("heading");
+        title.add_css_class("codey-panel-name");
         let add = button("list-add-symbolic", "Add a secret");
         let close = button("window-close-symbolic", "Close");
         head.append(&title);
+        head.append(&gtk::Box::builder().hexpand(true).build());
         for b in [&add, &close] {
             head.append(b);
         }

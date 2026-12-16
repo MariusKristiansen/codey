@@ -6,6 +6,7 @@ use gtk::{gdk, glib, graphene};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
+use webkit::prelude::*;
 
 const POPUP_SECS: u64 = 20;
 /// How close to the window's edge a dragged panel docks at that edge.
@@ -113,7 +114,10 @@ enum Zone {
     SessionSplit(Rc<SessionGroup>, Side, bool),
 }
 
-/// Panels sharing a place in a dock, with a tab each.
+/// The height of every panel's header, by which a panel can be dragged too.
+const PANEL_HEADER: f64 = 40.0;
+
+/// Panels sharing a place in a dock, with a tab each (shown when there are two or more).
 pub struct PanelGroup {
     root: gtk::Box,
     tabs: gtk::Box,
@@ -128,7 +132,20 @@ impl PanelGroup {
         Panel::from_name(&name)
     }
 
+    fn tabbed(&self) -> bool {
+        self.panels.borrow().len() > 1
+    }
+
     fn sync_tabs(&self) {
+        let tabbed = self.tabbed();
+        self.tabs.set_visible(tabbed);
+        let mut slot = self.stack.first_child();
+        while let Some(s) = slot {
+            if let Some(content) = s.first_child() {
+                name_panel(&content, !tabbed);
+            }
+            slot = s.next_sibling();
+        }
         let front = self.front();
         for (panel, tab) in self.panels.borrow().iter() {
             if Some(*panel) == front {
@@ -144,6 +161,9 @@ impl PanelGroup {
 pub struct SessionGroup {
     pub root: gtk::Box,
     pub view: adw::TabView,
+    /// In the window's top bar while the group is right under it, else
+    /// above the group's sessions.
+    bar: adw::TabBar,
     /// Covers the sessions while something is dragged over the window, so
     /// the drop comes to the dock instead of the tab view.
     catcher: gtk::Box,
@@ -153,6 +173,7 @@ pub struct SessionGroup {
 /// that shows the current session's part, wherever the user docked it.
 pub struct Docked {
     pub root: gtk::Overlay,
+    pub top_tabs: crate::toptabs::TopTabs,
     outer: gtk::Paned,
     inner: gtk::Paned,
     upper: gtk::Paned,
@@ -180,6 +201,59 @@ struct Transient {
     was_docked: bool,
     area_hidden: Option<Area>,
     previous: Option<Panel>,
+}
+
+/// Shows or hides a panel's name in its header: a tab shows it while the
+/// panel shares its group. Native panels mark the name `codey-panel-name`;
+/// pages hide `.hb-title` under `codey-nameless` (panel.css), which the
+/// web view keeps as a class of its own and puts on every page it loads.
+fn name_panel(content: &gtk::Widget, named: bool) {
+    if let Some(web) = content.downcast_ref::<webkit::WebView>().cloned().or_else(|| first_web_view(content)) {
+        if named {
+            web.remove_css_class("codey-nameless");
+        } else {
+            web.add_css_class("codey-nameless");
+        }
+        if !web.has_css_class("codey-name-follows") {
+            web.add_css_class("codey-name-follows");
+            web.connect_load_changed(|web, event| {
+                if event == webkit::LoadEvent::Finished {
+                    page_name(web);
+                }
+            });
+        }
+        page_name(&web);
+    }
+    let mut stack = vec![content.clone()];
+    while let Some(w) = stack.pop() {
+        if w.has_css_class("codey-panel-name") {
+            w.set_visible(named);
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            c = child.next_sibling();
+            stack.push(child);
+        }
+    }
+}
+
+fn page_name(web: &webkit::WebView) {
+    let js = format!("document.documentElement.classList.toggle('codey-nameless', {});", web.has_css_class("codey-nameless"));
+    web.evaluate_javascript(&js, None, None, None::<&gtk::gio::Cancellable>, |_| {});
+}
+
+fn first_web_view(w: &gtk::Widget) -> Option<webkit::WebView> {
+    let mut c = w.first_child();
+    while let Some(child) = c {
+        if let Some(web) = child.downcast_ref::<webkit::WebView>() {
+            return Some(web.clone());
+        }
+        if let Some(web) = first_web_view(&child) {
+            return Some(web);
+        }
+        c = child.next_sibling();
+    }
+    None
 }
 
 fn detach(w: &gtk::Widget) {
@@ -274,6 +348,7 @@ impl Docked {
             .collect();
         Docked {
             root,
+            top_tabs: crate::toptabs::TopTabs::new(),
             outer,
             inner,
             upper,
@@ -386,7 +461,7 @@ impl Docked {
     fn sync_area(&self, area: Area) {
         let show = self.revealed.get()[area.index()] && !self.areas.borrow()[area.index()].is_empty();
         let b = &self.area_boxes[area.index()];
-        if show && !b.is_visible() {
+        if show && !b.get_visible() {
             let mut p = self.pending.get();
             p[area.index()] = true;
             self.pending.set(p);
@@ -394,6 +469,9 @@ impl Docked {
             self.apply_size(area);
         } else if !show {
             b.set_visible(false);
+        }
+        if area == Area::Top {
+            self.place_bars();
         }
     }
 
@@ -416,7 +494,7 @@ impl Docked {
     }
 
     fn track_size(&self, area: Area) -> bool {
-        if self.pending.get()[area.index()] || !self.area_boxes[area.index()].is_visible() {
+        if self.pending.get()[area.index()] || !self.area_boxes[area.index()].get_visible() {
             return false;
         }
         let (paned, at_start) = self.area_paned(area);
@@ -460,6 +538,38 @@ impl Docked {
         if let Some(w) = chain(gtk::Orientation::Horizontal, &columns) {
             self.center_box.append(&w);
         }
+        drop(center);
+        self.place_bars();
+    }
+
+    /// Puts the tab bars of the groups right under the top bar into it, and
+    /// the others above their groups.
+    fn place_bars(&self) {
+        let under_top_bar = !self.area_boxes[Area::Top.index()].get_visible();
+        let center = self.center.borrow();
+        let mut held = Vec::new();
+        for column in center.iter() {
+            for (row, g) in column.iter().enumerate() {
+                if row == 0 && under_top_bar {
+                    if g.bar.parent().as_ref() == Some(g.root.upcast_ref()) {
+                        g.root.remove(&g.bar);
+                    }
+                    held.push((g.bar.clone().upcast(), g.root.clone().upcast()));
+                }
+            }
+        }
+        self.top_tabs.hold(held);
+        for g in center.iter().flatten() {
+            if g.bar.parent().is_none() {
+                g.root.prepend(&g.bar);
+            }
+        }
+    }
+
+    /// The session group whose tabs are in the top bar at `x` of it.
+    fn group_under_top_bar(&self, x: f64) -> Option<Rc<SessionGroup>> {
+        let under = self.top_tabs.under_at(x)?;
+        self.center.borrow().iter().flatten().find(|g| g.root.upcast_ref::<gtk::Widget>() == &under).cloned()
     }
 
     /// The drop zone at a point of `root`, for a drag of `item`, with the
@@ -492,7 +602,7 @@ impl Docked {
                 }
                 let areas = self.areas.borrow();
                 for a in Area::ALL {
-                    if !self.area_boxes[a.index()].is_visible() {
+                    if !self.area_boxes[a.index()].get_visible() {
                         continue;
                     }
                     for g in &areas[a.index()] {
@@ -608,6 +718,7 @@ impl App {
         view.set_menu_model(Some(&crate::App::tab_menu()));
         let bar = adw::TabBar::builder().view(&view).autohide(false).expand_tabs(false).build();
         bar.add_css_class("codey-tabs");
+        bar.set_valign(gtk::Align::Fill);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("codey-session-group");
         root.append(&bar);
@@ -616,7 +727,13 @@ impl App {
         let layer = gtk::Overlay::builder().child(&view).vexpand(true).build();
         layer.add_overlay(&catcher);
         root.append(&layer);
-        let group = Rc::new(SessionGroup { root, view: view.clone(), catcher });
+        let top_tabs = win.docked.top_tabs.downgrade();
+        root.append(&crate::toptabs::Probe::new(move || {
+            if let Some(t) = top_tabs.upgrade() {
+                t.queue_allocate();
+            }
+        }));
+        let group = Rc::new(SessionGroup { root, view: view.clone(), bar: bar.clone(), catcher });
         self.wire_session_group(win, &group, &bar);
         group
     }
@@ -814,14 +931,7 @@ impl App {
             {
                 self.panel_hidden(old, *panel);
             }
-            let child = self.panel_widget(tab, *panel);
-            if child.parent().as_ref() != Some(slot.upcast_ref()) {
-                crate::float::detach(&child);
-                while let Some(c) = slot.first_child() {
-                    slot.remove(&c);
-                }
-                slot.append(&child);
-            }
+            self.fill_slot_with(win, *panel, &self.panel_widget(tab, *panel));
             if shown {
                 self.panel_showing(tab, *panel);
             }
@@ -846,6 +956,21 @@ impl App {
         });
         for (panel, slot) in &d.slots {
             let panel = *panel;
+            let drag = gtk::DragSource::new();
+            drag.set_actions(gdk::DragAction::MOVE);
+            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let ww = Rc::downgrade(win);
+            drag.connect_prepare(move |source, _, y| {
+                if y > PANEL_HEADER {
+                    return None;
+                }
+                let win = ww.upgrade()?;
+                if let Some(w) = source.widget() {
+                    source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 0, 0);
+                }
+                Some(gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(&win) }).to_value()))
+            });
+            slot.add_controller(drag);
             let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
             slot.connect_map(move |_| {
                 let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
@@ -956,6 +1081,18 @@ impl App {
             true
         });
         d.root.add_controller(drop);
+
+        let drop = gtk::DropTarget::new(glib::BoxedAnyObject::static_type(), gdk::DragAction::MOVE);
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        drop.connect_drop(move |_, value, x, _| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return false };
+            let Some(Dragged::Session(SessionMove::Uid(uid))) = dragged(value, win_id(&win)) else { return false };
+            let (Some(group), Some(tab)) = (win.docked.group_under_top_bar(x), app.tab_by_uid(&uid)) else { return false };
+            let page = tab.page.clone();
+            glib::idle_add_local_once(move || app.drop_session(&win, &page, Zone::SessionJoin(group)));
+            true
+        });
+        d.top_tabs.add_controller(drop);
     }
 
     fn drop_session(self: &Rc<Self>, win: &Rc<Win>, page: &adw::TabPage, zone: Zone) {
@@ -1144,15 +1281,20 @@ impl App {
     /// Puts the current session's part of the panel in its slot.
     fn fill_slot(self: &Rc<Self>, win: &Rc<Win>, panel: Panel) {
         let Some(tab) = self.selected_tab(win) else { return };
+        self.fill_slot_with(win, panel, &self.panel_widget(&tab, panel));
+    }
+
+    fn fill_slot_with(&self, win: &Win, panel: Panel, child: &gtk::Widget) {
         let slot = win.docked.slot(panel);
-        let child = self.panel_widget(&tab, panel);
         if child.parent().as_ref() != Some(slot.upcast_ref()) {
-            crate::float::detach(&child);
+            crate::float::detach(child);
             while let Some(c) = slot.first_child() {
                 slot.remove(&c);
             }
-            slot.append(&child);
+            slot.append(child);
         }
+        let named = win.docked.group_of(panel).is_none_or(|(_, g)| !g.tabbed());
+        name_panel(child, named);
     }
 
     /// Docks the panel where it was, or in its home dock.
