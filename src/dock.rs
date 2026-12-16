@@ -52,33 +52,34 @@ impl Area {
 }
 
 impl Panel {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Panel::Stage => "Stage",
-            Panel::Files => "Files",
-            Panel::Terminal => "Terminal",
-            Panel::Secrets => "Secrets",
-            Panel::Plugins => "Plug-ins",
+            Panel::Stage => "Stage".into(),
+            Panel::Files => "Files".into(),
+            Panel::Terminal => "Terminal".into(),
+            Panel::Secrets => "Secrets".into(),
+            Panel::Plugin(name) => crate::plugpanel::title(name),
         }
     }
 
-    pub fn icon(self) -> &'static str {
-        match self {
+    pub fn icon(self) -> gtk::gio::Icon {
+        let name = match self {
             Panel::Stage => "codey-stage-symbolic",
             Panel::Files => "folder-symbolic",
             Panel::Terminal => "codey-terminal-symbolic",
             Panel::Secrets => "codey-secrets-symbolic",
-            Panel::Plugins => "codey-plugins-symbolic",
-        }
+            Panel::Plugin(name) => return crate::plugpanel::icon(name),
+        };
+        gtk::gio::ThemedIcon::new(name).upcast()
     }
 
-    pub fn tip(self) -> &'static str {
+    pub fn tip(self) -> String {
         match self {
-            Panel::Stage => "Stage (Ctrl+Shift+P)",
-            Panel::Files => "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)",
-            Panel::Terminal => "Terminal (Ctrl+`)",
-            Panel::Secrets => "Secrets",
-            Panel::Plugins => "Plug-ins",
+            Panel::Stage => "Stage (Ctrl+Shift+P)".into(),
+            Panel::Files => "Files and changes (Ctrl+Shift+E, Ctrl+Shift+D)".into(),
+            Panel::Terminal => "Terminal (Ctrl+`)".into(),
+            Panel::Secrets => "Secrets".into(),
+            Panel::Plugin(_) => self.title(),
         }
     }
 
@@ -88,6 +89,16 @@ impl Panel {
             _ => Area::End,
         }
     }
+}
+
+/// A panel tab's icon, name and tip, as they are now.
+fn label_panel_tab(tab: &gtk::Box, panel: Panel) {
+    while let Some(c) = tab.first_child() {
+        tab.remove(&c);
+    }
+    tab.set_tooltip_text(Some(&panel.tip()));
+    tab.append(&gtk::Image::from_gicon(&panel.icon()));
+    tab.append(&gtk::Label::new(Some(&panel.title())));
 }
 
 /// What a drag carries when it isn't libadwaita's own tab drag.
@@ -113,6 +124,9 @@ enum Zone {
     /// Beside a session group: in a new column (`across`) or a new row.
     SessionSplit(Rc<SessionGroup>, Side, bool),
 }
+
+/// The area name a panel in a window of its own is saved under.
+const WINDOW: &str = "window";
 
 /// The height of every panel's header, by which a panel can be dragged too.
 const PANEL_HEADER: f64 = 40.0;
@@ -157,6 +171,8 @@ impl PanelGroup {
     }
 }
 
+type WireSlot = Box<dyn Fn(Panel, &gtk::Box)>;
+
 /// Sessions sharing a place in the center, in a tab view of their own.
 pub struct SessionGroup {
     pub root: gtk::Box,
@@ -182,7 +198,11 @@ pub struct Docked {
     center_box: gtk::Box,
     indicator: gtk::Box,
     indicator_rect: Cell<Option<gdk::Rectangle>>,
-    slots: Vec<(Panel, gtk::Box)>,
+    slots: RefCell<Vec<(Panel, gtk::Box)>>,
+    /// Panels in a window of their own, showing this window's current session.
+    windows: RefCell<Vec<(Panel, gtk::Window)>>,
+    /// Wires a slot when a panel gets one, the first time it is used.
+    on_slot: RefCell<Option<WireSlot>>,
     areas: RefCell<[Vec<Rc<PanelGroup>>; 4]>,
     pub center: RefCell<Vec<Vec<Rc<SessionGroup>>>>,
     revealed: Cell<[bool; 4]>,
@@ -337,15 +357,6 @@ impl Docked {
         indicator.set_can_target(false);
         indicator.set_visible(false);
         root.add_overlay(&indicator);
-        let slots = Panel::ALL
-            .into_iter()
-            .map(|p| {
-                let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
-                b.set_hexpand(true);
-                b.set_vexpand(true);
-                (p, b)
-            })
-            .collect();
         Docked {
             root,
             top_tabs: crate::toptabs::TopTabs::new(),
@@ -357,7 +368,9 @@ impl Docked {
             center_box,
             indicator,
             indicator_rect: Cell::new(None),
-            slots,
+            slots: RefCell::new(Vec::new()),
+            windows: RefCell::new(Vec::new()),
+            on_slot: RefCell::new(None),
             areas: RefCell::new(Default::default()),
             center: RefCell::new(Vec::new()),
             revealed: Cell::new([false; 4]),
@@ -368,8 +381,32 @@ impl Docked {
         }
     }
 
-    fn slot(&self, panel: Panel) -> &gtk::Box {
-        &self.slots.iter().find(|(p, _)| *p == panel).expect("every panel has a slot").1
+    fn slot(&self, panel: Panel) -> gtk::Box {
+        if let Some((_, b)) = self.slots.borrow().iter().find(|(p, _)| *p == panel) {
+            return b.clone();
+        }
+        let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        b.set_hexpand(true);
+        b.set_vexpand(true);
+        self.slots.borrow_mut().push((panel, b.clone()));
+        if let Some(wire) = self.on_slot.borrow().as_ref() {
+            wire(panel, &b);
+        }
+        b
+    }
+
+    fn window_of(&self, panel: Panel) -> Option<gtk::Window> {
+        self.windows.borrow().iter().find(|(p, _)| *p == panel).map(|(_, w)| w.clone())
+    }
+
+    /// Whether the panel has a place: docked, or in a window of its own.
+    fn placed(&self, panel: Panel) -> bool {
+        self.group_of(panel).is_some() || self.window_of(panel).is_some()
+    }
+
+    /// The panels that have a slot in this window.
+    pub fn panels(&self) -> Vec<Panel> {
+        self.slots.borrow().iter().map(|(p, _)| *p).collect()
     }
 
     /// The group a panel is in, with its area.
@@ -425,9 +462,21 @@ impl Docked {
                         row: 0,
                         depth: depth as u32,
                         front: front == Some(*p),
+                        ..Default::default()
                     });
                 }
             }
+        }
+        for (p, window) in self.windows.borrow().iter() {
+            let (width, height) = window.default_size();
+            panels.push(PanelPlace {
+                name: p.name().into(),
+                area: WINDOW.into(),
+                front: window.is_visible(),
+                width,
+                height,
+                ..Default::default()
+            });
         }
         let r = self.revealed.get();
         DockLayout { panels, reveal: r, sizes: self.sizes.get() }
@@ -921,8 +970,9 @@ impl App {
             return;
         }
         *win.docked.current.borrow_mut() = Rc::downgrade(tab);
-        for (panel, slot) in &win.docked.slots {
-            if win.docked.group_of(*panel).is_none() {
+        let slots = win.docked.slots.borrow().clone();
+        for (panel, slot) in &slots {
+            if !win.docked.placed(*panel) {
                 continue;
             }
             let shown = slot.is_mapped();
@@ -946,6 +996,123 @@ impl App {
         self.save_if_changed();
     }
 
+
+    fn wire_slot(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, slot: &gtk::Box) {
+        let drag = gtk::DragSource::new();
+        drag.set_actions(gdk::DragAction::MOVE);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let ww = Rc::downgrade(win);
+        drag.connect_prepare(move |source, _, y| {
+            if y > PANEL_HEADER {
+                return None;
+            }
+            let win = ww.upgrade()?;
+            if let Some(w) = source.widget() {
+                source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 0, 0);
+            }
+            Some(gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(&win) }).to_value()))
+        });
+        self.tear_off_panel(&drag, win, panel);
+        slot.add_controller(drag);
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        slot.connect_map(move |_| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            if let Some(tab) = app.selected_tab(&win) {
+                app.panel_showing(&tab, panel);
+            }
+            app.sync_strip(&win);
+        });
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        slot.connect_unmap(move |_| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            if app.ending() {
+                return;
+            }
+            if let Some(tab) = app.selected_tab(&win) {
+                app.panel_hidden(&tab, panel);
+            }
+            app.sync_strip(&win);
+            app.save_if_changed();
+        });
+    }
+
+    /// Whether the panel lives in a window of its own: it has one, or was
+    /// last placed in one.
+    fn apart(&self, win: &Win, panel: Panel) -> bool {
+        win.docked.window_of(panel).is_some()
+            || (win.docked.group_of(panel).is_none() && win.saved_places.borrow().iter().any(|p| p.name == panel.name() && p.area == WINDOW))
+    }
+
+    /// Puts a panel in a window of its own (or shows the one it has), which
+    /// shows the current session of `win` like a docked panel does. Dragging
+    /// it by its header into `win` docks it again.
+    pub(crate) fn panel_window(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, size: (i32, i32), open: bool) {
+        if let Some(window) = win.docked.window_of(panel) {
+            if open {
+                window.present();
+            }
+            return;
+        }
+        let area = self.unplace(win, panel);
+        let (w, h) = if size.0 > 0 && size.1 > 0 { size } else { (440, 720) };
+        let window = gtk::Window::builder()
+            .title(format!("{} — codey", panel.title()))
+            .default_width(w)
+            .default_height(h)
+            .hide_on_close(true)
+            .build();
+        window.add_css_class("codey-panel-window");
+        window.set_child(Some(&win.docked.slot(panel)));
+        win.docked.windows.borrow_mut().push((panel, window.clone()));
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        window.connect_visible_notify(move |_| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            app.sync_strip(&win);
+            app.save_if_changed();
+        });
+        let wa = Rc::downgrade(self);
+        window.connect_default_width_notify(move |_| {
+            if let Some(app) = wa.upgrade() {
+                app.save_if_changed();
+            }
+        });
+        if let Some(area) = area {
+            win.docked.sync_area(area);
+        }
+        self.fill_slot(win, panel);
+        if open {
+            window.present();
+        }
+        self.sync_strip(win);
+        self.save_if_changed();
+    }
+
+    /// Ends a drag of a panel that was dropped outside every codey window:
+    /// the panel moves to a window of its own.
+    fn tear_off_panel(self: &Rc<Self>, drag: &gtk::DragSource, win: &Rc<Win>, panel: Panel) {
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        drag.connect_drag_cancel(move |_, _, reason| {
+            if reason == gdk::DragCancelReason::NoTarget
+                && let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade())
+            {
+                glib::idle_add_local_once(move || app.panel_window(&win, panel, (0, 0), true));
+            }
+            false
+        });
+    }
+
+    /// Labels the window's panel tabs again, after plug-ins changed their titles or icons.
+    pub(crate) fn relabel_panels(&self, win: &Win) {
+        for group in win.docked.areas.borrow().iter().flatten() {
+            for (panel, tab) in group.panels.borrow().iter() {
+                label_panel_tab(tab, *panel);
+            }
+        }
+        for (panel, window) in win.docked.windows.borrow().iter() {
+            window.set_title(Some(&format!("{} — codey", panel.title())));
+        }
+    }
+
     /// Wires a window's docks: drops, sizes, and focus following the sessions.
     pub(crate) fn watch_dock(self: &Rc<Self>, win: &Rc<Win>) {
         let d = &win.docked;
@@ -954,44 +1121,22 @@ impl App {
             let win = ww.upgrade()?;
             (child == win.docked.indicator.upcast_ref::<gtk::Widget>()).then(|| win.docked.indicator_rect.get()).flatten()
         });
-        for (panel, slot) in &d.slots {
-            let panel = *panel;
-            let drag = gtk::DragSource::new();
-            drag.set_actions(gdk::DragAction::MOVE);
-            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let ww = Rc::downgrade(win);
-            drag.connect_prepare(move |source, _, y| {
-                if y > PANEL_HEADER {
-                    return None;
-                }
-                let win = ww.upgrade()?;
-                if let Some(w) = source.widget() {
-                    source.set_icon(Some(&gtk::WidgetPaintable::new(Some(&w))), 0, 0);
-                }
-                Some(gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(&win) }).to_value()))
-            });
-            slot.add_controller(drag);
-            let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
-            slot.connect_map(move |_| {
-                let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
-                if let Some(tab) = app.selected_tab(&win) {
-                    app.panel_showing(&tab, panel);
-                }
-                app.sync_strip(&win);
-            });
-            let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
-            slot.connect_unmap(move |_| {
-                let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
-                if app.ending() {
-                    return;
-                }
-                if let Some(tab) = app.selected_tab(&win) {
-                    app.panel_hidden(&tab, panel);
-                }
-                app.sync_strip(&win);
-                app.save_if_changed();
-            });
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        *d.on_slot.borrow_mut() = Some(Box::new(move |panel, slot| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            app.wire_slot(&win, panel, slot);
+        }));
+        for panel in Panel::BUILT_IN {
+            d.slot(panel);
         }
+        let ww = Rc::downgrade(win);
+        win.window.connect_destroy(move |_| {
+            if let Some(win) = ww.upgrade() {
+                for (_, window) in win.docked.windows.take() {
+                    window.destroy();
+                }
+            }
+        });
         for area in Area::ALL {
             let (paned, _) = d.area_paned(area);
             let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
@@ -1136,9 +1281,7 @@ impl App {
     fn panel_tab(self: &Rc<Self>, win: &Rc<Win>, panel: Panel) -> gtk::Box {
         let tab = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         tab.add_css_class("codey-dock-tab");
-        tab.set_tooltip_text(Some(panel.tip()));
-        tab.append(&gtk::Image::from_icon_name(panel.icon()));
-        tab.append(&gtk::Label::new(Some(panel.title())));
+        label_panel_tab(&tab, panel);
         tab.set_cursor_from_name(Some("pointer"));
         let click = gtk::GestureClick::new();
         let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
@@ -1161,6 +1304,7 @@ impl App {
             }
             Some(gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(&win) }).to_value()))
         });
+        self.tear_off_panel(&drag, win, panel);
         tab.add_controller(drag);
         tab
     }
@@ -1191,6 +1335,12 @@ impl App {
 
     /// Takes a panel out of its group; an emptied group goes.
     fn unplace(&self, win: &Win, panel: Panel) -> Option<Area> {
+        if let Some(window) = win.docked.window_of(panel) {
+            win.docked.windows.borrow_mut().retain(|(p, _)| *p != panel);
+            window.set_child(None::<&gtk::Widget>);
+            window.destroy();
+            return None;
+        }
         let (area, group) = win.docked.group_of(panel)?;
         let tab = {
             let mut panels = group.panels.borrow_mut();
@@ -1198,7 +1348,11 @@ impl App {
             panels.remove(i).1
         };
         group.tabs.remove(&tab);
-        group.stack.remove(win.docked.slot(panel));
+        let was_front = group.front() == Some(panel);
+        group.stack.remove(&win.docked.slot(panel));
+        if was_front && let Some((next, _)) = group.panels.borrow().first() {
+            group.stack.set_visible_child_name(next.name());
+        }
         if group.panels.borrow().is_empty() {
             win.docked.areas.borrow_mut()[area.index()].retain(|g| !Rc::ptr_eq(g, &group));
             win.docked.render_area(area);
@@ -1218,7 +1372,7 @@ impl App {
         }
         panels.insert(at, (panel, tab));
         drop(panels);
-        group.stack.add_named(slot, Some(panel.name()));
+        group.stack.add_named(&slot, Some(panel.name()));
         group.sync_tabs();
     }
 
@@ -1323,6 +1477,11 @@ impl App {
 
     /// Brings a panel forward in its dock, opening the dock when closed.
     pub(crate) fn show_panel(self: &Rc<Self>, win: &Rc<Win>, panel: Panel) {
+        if self.apart(win, panel) {
+            let size = win.saved_places.borrow().iter().find(|p| p.name == panel.name()).map_or((0, 0), |p| (p.width, p.height));
+            self.panel_window(win, panel, size, true);
+            return;
+        }
         let area = self.dock_panel(win, panel);
         if let Some((_, g)) = win.docked.group_of(panel) {
             g.stack.set_visible_child_name(panel.name());
@@ -1335,6 +1494,9 @@ impl App {
     /// Puts a panel away: its dock closes.
     pub(crate) fn hide_panel(self: &Rc<Self>, win: &Rc<Win>, panel: Panel) {
         self.forget_transient(win);
+        if let Some(window) = win.docked.window_of(panel) {
+            window.set_visible(false);
+        }
         if let Some((area, _)) = win.docked.group_of(panel) {
             win.docked.set_revealed(area, false);
         }
@@ -1372,6 +1534,10 @@ impl App {
             return;
         }
         self.restore_transient(win);
+        if self.apart(win, panel) {
+            self.show_panel(win, panel);
+            return;
+        }
         let placed = win.docked.group_of(panel);
         let was_docked = placed.is_some();
         let previous = placed.and_then(|(_, g)| g.front()).filter(|p| *p != panel && win.docked.shown(*p));
@@ -1399,7 +1565,7 @@ impl App {
             let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
             let hovered = win.docked.transient.borrow_mut().as_mut().map(|t| {
                 t.timer = None;
-                pointer_in(win.docked.slot(t.panel))
+                pointer_in(&win.docked.slot(t.panel))
             });
             match hovered {
                 Some(true) => app.arm_transient(&win),
@@ -1448,7 +1614,7 @@ impl App {
         let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
         glib::timeout_add_local_once(Duration::from_millis(if timed { 1500 } else { 0 }), move || {
             let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
-            let pointer = win.docked.transient.borrow().as_ref().is_some_and(|t| !t.sticky && pointer_in(win.docked.slot(t.panel)));
+            let pointer = win.docked.transient.borrow().as_ref().is_some_and(|t| !t.sticky && pointer_in(&win.docked.slot(t.panel)));
             if !pointer {
                 app.restore_transient(&win);
             }
@@ -1492,9 +1658,14 @@ impl App {
         for area in Area::ALL {
             win.docked.set_revealed(area, layout.reveal[area.index()]);
         }
-        for (panel, _) in &win.docked.slots {
-            if win.docked.group_of(*panel).is_some() {
-                self.fill_slot(win, *panel);
+        for p in layout.panels.iter().filter(|p| p.area == WINDOW) {
+            if let Some(panel) = Panel::from_name(&p.name) {
+                self.panel_window(win, panel, (p.width, p.height), p.front);
+            }
+        }
+        for panel in win.docked.panels() {
+            if win.docked.placed(panel) {
+                self.fill_slot(win, panel);
             }
         }
     }

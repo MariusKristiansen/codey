@@ -119,8 +119,14 @@ pub struct PanelPlace {
     pub column: u32,
     pub row: u32,
     pub depth: u32,
-    /// In front of the other panels in its frame.
+    /// In front of the other panels in its frame; for a panel in a window
+    /// of its own (area `window`), that the window is open.
     pub front: bool,
+    /// The size of a panel's own window.
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

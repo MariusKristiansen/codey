@@ -67,10 +67,12 @@ pub struct Probe {
     pub panel: Option<PanelSpec>,
 }
 
-/// A plug-in's panel: its title and the views it can be asked for.
+/// A plug-in's panel: its title, its icon and the views it can be asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelSpec {
     pub title: String,
+    /// An icon name, or an SVG file in the plug-in's folder.
+    pub icon: Option<String>,
     pub views: Vec<String>,
 }
 
@@ -79,6 +81,7 @@ impl PanelSpec {
         let panel = answer["panel"].as_object()?;
         Some(PanelSpec {
             title: panel.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or(name).to_string(),
+            icon: panel.get("icon").and_then(Value::as_str).filter(|i| !i.trim().is_empty()).map(String::from),
             views: panel.get("views").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
         })
     }
