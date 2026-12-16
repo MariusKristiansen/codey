@@ -149,7 +149,7 @@ struct App {
     update_checking: Cell<bool>,
     menu_buttons: RefCell<Vec<glib::WeakRef<gtk::MenuButton>>>,
     instructions_waiting: RefCell<Vec<gio::SocketConnection>>,
-    ref_terms: RefCell<Vec<glib::WeakRef<vte::Terminal>>>,
+    ref_terms: RefCell<Vec<(glib::WeakRef<vte::Terminal>, Rc<Cell<i32>>)>>,
     badges_running: Cell<bool>,
     badge_timer: RefCell<Option<glib::SourceId>>,
     /// (repository, branch, plug-in) -> (when to ask again, badge).

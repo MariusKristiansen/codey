@@ -62,10 +62,10 @@ impl App {
             for conn in waiting {
                 crate::pane::reply_later(conn, app.plugin_instructions());
             }
-            app.ref_terms.borrow_mut().retain(|w| w.upgrade().is_some());
-            let terms: Vec<vte::Terminal> = app.ref_terms.borrow().iter().filter_map(|w| w.upgrade()).collect();
-            for term in terms {
-                app.add_ref_regexes(&term);
+            app.ref_terms.borrow_mut().retain(|(w, _)| w.upgrade().is_some());
+            let terms: Vec<(vte::Terminal, Rc<Cell<i32>>)> = app.ref_terms.borrow().iter().filter_map(|(w, tag)| Some((w.upgrade()?, tag.clone()))).collect();
+            for (term, tag) in terms {
+                tag.set(app.add_ref_regexes(&term));
             }
             app.refresh_badges();
             app.plugpanel_reloaded();
@@ -137,7 +137,8 @@ impl App {
             .collect()
     }
 
-    fn add_ref_regexes(&self, term: &vte::Terminal) {
+    /// Registers the plug-ins' patterns, then web links; returns the links' tag.
+    fn add_ref_regexes(&self, term: &vte::Terminal) -> i32 {
         term.match_remove_all();
         for p in self.plugins.borrow().iter().filter(|p| p.off.is_none()) {
             for pattern in &p.patterns {
@@ -150,12 +151,25 @@ impl App {
                 }
             }
         }
+        match vte::Regex::for_match(URL_PATTERN, PCRE2_UTF | PCRE2_MULTILINE) {
+            Ok(regex) => {
+                let tag = term.match_add_regex(&regex, 0);
+                term.match_set_cursor_name(tag, "pointer");
+                tag
+            }
+            Err(e) => {
+                eprintln!("codey: link pattern: {e}");
+                -1
+            }
+        }
     }
 
-    /// Makes plug-in references in `term` clickable; `tab` is whose context and prompt they use.
+    /// Makes plug-in references and links in `term` clickable; `tab` is
+    /// whose context and prompt the references use.
     pub(crate) fn attach_refs(self: &Rc<Self>, term: &vte::Terminal, tab: &Rc<Tab>) {
-        self.ref_terms.borrow_mut().push(term.downgrade());
-        self.add_ref_regexes(term);
+        term.set_allow_hyperlink(true);
+        let url_tag = Rc::new(Cell::new(self.add_ref_regexes(term)));
+        self.ref_terms.borrow_mut().push((term.downgrade(), url_tag.clone()));
         let raw = gtk::EventControllerLegacy::new();
         raw.set_propagation_phase(gtk::PropagationPhase::Capture);
         let pressed_at: Rc<Cell<Option<(f64, f64, u32)>>> = Rc::new(Cell::new(None));
@@ -173,7 +187,13 @@ impl App {
                     let Some((px, py, t)) = pressed_at.take() else { return glib::Propagation::Proceed };
                     let plain = !event.modifier_state().intersects(gtk::gdk::ModifierType::SHIFT_MASK | gtk::gdk::ModifierType::CONTROL_MASK);
                     if plain && (px - x).abs() <= 3.0 && (py - y).abs() <= 3.0 && event.time().wrapping_sub(t) < 600 {
-                        if let (Some(text), _) = term.check_match_at(x, y)
+                        if let Some(uri) = term.check_hyperlink_at(x, y) {
+                            open_link(&term, &uri);
+                        } else if let (Some(text), tag) = term.check_match_at(x, y)
+                            && tag == url_tag.get()
+                        {
+                            open_link(&term, text.trim());
+                        } else if let (Some(text), _) = term.check_match_at(x, y)
                             && let (Some(app), Some(tab)) = (weak_app.upgrade(), weak_tab.upgrade())
                         {
                             let text = text.trim().to_string();
@@ -227,6 +247,18 @@ impl App {
         open(&view, text, false);
         popover.popup();
     }
+}
+
+/// A web or file link: the scheme, then anything up to a space, a quote or
+/// a bracket, keeping a balanced pair of parentheses (as in Wikipedia's
+/// links) and leaving out punctuation that ends a sentence. Runs of
+/// characters repeat as one, as VTE gives up on a group repeated per character
+/// after about 32 times.
+const URL_PATTERN: &str = r#"\b(?:https?|file)://(?:[^\s<>"'`()\[\]{}]+|\([^\s<>"'`()]*\))+(?<![.,;:!?*])"#;
+
+fn open_link(term: &vte::Terminal, uri: &str) {
+    let window = term.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(uri).launch(window.as_ref(), None::<&gio::Cancellable>, |_| {});
 }
 
 /// An event's position in `widget`'s coordinates (events come in surface coordinates).
@@ -716,5 +748,34 @@ impl App {
                 app.badge_timer.replace(Some(id));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::URL_PATTERN;
+
+    fn link(text: &str) -> Option<String> {
+        let re = onig::Regex::new(URL_PATTERN).expect("pattern");
+        re.find(text).map(|(a, b)| text[a..b].to_string())
+    }
+
+    #[test]
+    fn links_end_where_the_sentence_goes_on() {
+        assert_eq!(link("running on http://localhost:4242.").as_deref(), Some("http://localhost:4242"));
+        assert_eq!(link("see https://example.com/a?b=1&c=2, then").as_deref(), Some("https://example.com/a?b=1&c=2"));
+        assert_eq!(link("(at https://example.com/x)").as_deref(), Some("https://example.com/x"));
+        assert_eq!(link("\"https://example.com/q\"").as_deref(), Some("https://example.com/q"));
+        assert_eq!(link("`http://127.0.0.1:8080/` it").as_deref(), Some("http://127.0.0.1:8080/"));
+        assert_eq!(link("is it https://example.com?").as_deref(), Some("https://example.com"));
+    }
+
+    #[test]
+    fn links_keep_their_own_parentheses_and_files() {
+        assert_eq!(link("https://en.wikipedia.org/wiki/Rust_(programming_language).").as_deref(), Some("https://en.wikipedia.org/wiki/Rust_(programming_language)"));
+        assert_eq!(link("open file:///tmp/report.html now").as_deref(), Some("file:///tmp/report.html"));
+        assert_eq!(link("no link: localhost:4242 or ftp://x"), None);
+        let long = format!("https://x.io/{}", "c".repeat(300));
+        assert_eq!(link(&format!("at {long}.")), Some(long));
     }
 }
