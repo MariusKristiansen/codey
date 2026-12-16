@@ -625,7 +625,7 @@ impl App {
     pub(crate) fn sync_badges(self: &Rc<Self>) {
         for win in self.wins() {
             clear(&win.badges);
-            let Some(tab) = win.view.selected_page().and_then(|p| self.tab_for_page(&p)) else { continue };
+            let Some(tab) = self.selected_tab(&win) else { continue };
             for (text, reference) in tab.badges.borrow().iter() {
                 let button = gtk::Button::with_label(text);
                 button.add_css_class("flat");
