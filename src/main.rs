@@ -102,6 +102,11 @@ struct Win {
     window: adw::ApplicationWindow,
     docked: dock::Docked,
     strip: gtk::Box,
+    /// The strip at the left edge, there while it has buttons: the left
+    /// dock's panels at its top, the bottom dock's at its foot.
+    strip_left: gtk::Box,
+    strip_start: gtk::Box,
+    strip_bottom: gtk::Box,
     panel_buttons: RefCell<Vec<(float::Panel, gtk::Button)>>,
     saved_places: RefCell<Vec<state::PanelPlace>>,
     toolbar: adw::ToolbarView,
@@ -1324,7 +1329,18 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .build();
     let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
     strip.add_css_class("codey-panel-strip");
+    let strip_start = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let strip_bottom = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    strip_bottom.set_vexpand(true);
+    strip_bottom.set_valign(gtk::Align::End);
+    let strip_left = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    strip_left.add_css_class("codey-panel-strip");
+    strip_left.add_css_class("codey-panel-strip-left");
+    strip_left.append(&strip_start);
+    strip_left.append(&strip_bottom);
+    strip_left.set_visible(false);
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&strip_left);
     body.append(&docked.root);
     body.append(&strip);
     let pointer = cursor::Pointer::new();
@@ -1352,6 +1368,9 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         window: window.clone(),
         docked,
         strip: strip.clone(),
+        strip_left,
+        strip_start,
+        strip_bottom,
         panel_buttons: RefCell::new(Vec::new()),
         saved_places: RefCell::new(Vec::new()),
         toolbar: toolbar.clone(),

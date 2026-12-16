@@ -819,6 +819,7 @@ impl App {
         }
         let ucm = webkit::UserContentManager::new();
         crate::float::themed_page(&ucm);
+        self.drag_by_header(&ucm);
         ucm.register_script_message_handler("codey", None);
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);

@@ -315,6 +315,81 @@ def work(repo, detail):
     return {"cards": [card], "refresh": 30 if busy else 120}
 
 
+SEARCH_FIELDS = "number,title,repository,isDraft,updatedAt,url,author"
+VIEWS = ["Mine", "To review", "This repo"]
+
+
+def pr_row(repo, d, rollup=None, checked=False):
+    state = state_of(d, True)
+    row = {
+        "id": f"{repo}#{d['number']}",
+        "title": f"#{d['number']} {d['title']}",
+        "detail": ago(d.get("updatedAt")),
+        "state": state,
+        "note": f"PR {repo}#{d['number']} \"{d['title']}\"",
+        "actions": [{"id": "open", "label": "Open", "tip": "Open in the browser"}],
+    }
+    if d.get("isDraft"):
+        row["actions"].append({"id": "ready", "label": "Ready", "tip": "Mark ready for review", "confirm": f"Mark {repo}#{d['number']} ready for review?"})
+    else:
+        row["actions"].append({"id": "merge", "label": "Merge", "tip": "Merge with a merge commit", "confirm": f"Merge {repo}#{d['number']} \"{d['title']}\"?"})
+    if checked:
+        text, tone, _ = checks(rollup)
+        if text:
+            row["state"] = {"label": f"{state['label']} {mark(rollup)}", "tone": tone if tone != "good" else state["tone"]}
+            row["detail"] = f"{text} · {row['detail']}"
+            row["rows"] = [{
+                "id": f"{repo}#{d['number']}/{c['name']}",
+                "title": c["name"],
+                "state": {"label": c["detail"], "tone": c["tone"]},
+                **({"note": f"Check \"{c['name']}\" failed on PR {repo}#{d['number']}"} if c["tone"] == "bad" else {}),
+            } for c in check_list(rollup)]
+    return row
+
+
+def by_repo(found):
+    groups = {}
+    for d in found:
+        repo = d["repository"]["nameWithOwner"]
+        groups.setdefault(repo, []).append(pr_row(repo, d))
+    return [{"title": repo, "summary": f"{len(rows)} open", "open": True, "rows": rows} for repo, rows in groups.items()]
+
+
+def panel(view, context):
+    if view == "This repo":
+        repos = repos_of(context)
+        if not repos:
+            return {"summary": "This tab's folder has no GitHub repository.", "tone": "neutral", "groups": [], "refresh": 300}
+        groups, busy = [], False
+        for repo in repos:
+            found = gh("pr", "list", "--repo", repo, "--state", "open", "--json", PR_FIELDS) or []
+            busy |= any(checks(d.get("statusCheckRollup"))[2] for d in found)
+            groups.append({"title": repo, "summary": f"{len(found)} open", "open": True,
+                           "rows": [pr_row(repo, d, d.get("statusCheckRollup"), True) for d in found]})
+        count = sum(len(g["rows"]) for g in groups)
+        return {"summary": f"{count} open pull request{'s' if count != 1 else ''}", "tone": "neutral", "groups": groups, "refresh": 30 if busy else 90}
+    who = ["--review-requested", "@me"] if view == "To review" else ["--author", "@me"]
+    found = gh("search", "prs", *who, "--state", "open", "--limit", "50", "--json", SEARCH_FIELDS) or []
+    found.sort(key=lambda d: d.get("updatedAt") or "", reverse=True)
+    words = "waiting for your review" if view == "To review" else "open by you"
+    return {"summary": f"{len(found)} pull request{'s' if len(found) != 1 else ''} {words}", "tone": "warn" if view == "To review" and found else "neutral",
+            "groups": by_repo(found), "refresh": 120}
+
+
+def action(row, act):
+    repo, number = row.split("#", 1)
+    if act == "open":
+        subprocess.run(["gh", "pr", "view", number, "--repo", repo, "--web"], capture_output=True, timeout=20)
+        return {}
+    if act == "ready":
+        gh("pr", "ready", number, "--repo", repo)
+        return {"text": f"{repo}#{number} is ready for review", "tone": "good"}
+    if act == "merge":
+        gh("pr", "merge", number, "--repo", repo, "--merge")
+        return {"text": f"Merged {repo}#{number}", "tone": "good"}
+    return {"error": f"unknown action {act}"}
+
+
 def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
@@ -324,7 +399,7 @@ def main():
             r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/[0-9]+",
             r"\bPR ?#?[0-9]{1,6}\b",
             r"(?<![A-Za-z0-9_/#&])#[0-9]{1,6}\b",
-        ], "instructions": "GitHub pull requests and issues you mention as `#45` (in the session's repository), `owner/repo#45` or `PR 45` are clickable in codey: a click shows a summary card. Write them in one of those forms rather than pasting URLs."}
+        ], "panel": {"title": "GitHub", "icon": "github-symbolic.svg", "views": VIEWS}, "instructions": "GitHub pull requests and issues you mention as `#45` (in the session's repository), `owner/repo#45` or `PR 45` are clickable in codey: a click shows a summary card. Write them in one of those forms rather than pasting URLs."}
     elif kind == "lookup":
         out = lookup(req["ref"], req.get("context", {}))
     elif kind == "related":
@@ -333,6 +408,10 @@ def main():
         out = badge(req.get("repo", {}))
     elif kind == "work":
         out = work(req.get("repo", {}), bool(req.get("detail")))
+    elif kind == "panel":
+        out = panel(req.get("view") or VIEWS[0], req.get("context", {}))
+    elif kind == "action":
+        out = action(req["row"], req["action"])
     else:
         out = {"error": f"unknown request {kind}"}
     json.dump(out, sys.stdout)

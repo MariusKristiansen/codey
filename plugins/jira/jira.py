@@ -128,14 +128,82 @@ def work(repo, patterns):
     return {"cards": cards, "refresh": 300}
 
 
+VIEWS = ["Sprint", "Mine"]
+QUERIES = {
+    "Sprint": "sprint in openSprints() AND assignee = currentUser()",
+    "Mine": "assignee = currentUser() AND resolution is EMPTY",
+}
+NOT_STARTED = {"to do", "open", "backlog", "new", "til utføring", "selected for development"}
+
+
+LATER = ["progress", "review", "build", "dev", "test", "qa", "prod"]
+
+
+def stage(status):
+    """Where a status comes in a usual workflow, for ordering the groups."""
+    name = status.lower()
+    if name in NOT_STARTED:
+        return 0
+    return 1 + next((i for i, word in enumerate(LATER) if word in name), len(LATER))
+
+
+def issue_row(d):
+    f = d["fields"]
+    key, status = d["key"], (f.get("status") or {}).get("name", "")
+    done = bool((f.get("resolution") or {}).get("name"))
+    actions = [{"id": "open", "label": "Open", "tip": "Open in the browser"}]
+    if status.lower() in NOT_STARTED:
+        actions.append({"id": "start", "label": "Start", "tip": "Move to In Progress", "confirm": f"Move {key} to In Progress?"})
+    kind = (f.get("issueType") or {}).get("name", "")
+    priority = (f.get("priority") or {}).get("name", "")
+    return {
+        "id": key,
+        "title": f"{key} {f.get('summary', '')}",
+        "detail": " · ".join(x for x in (kind, priority, ago(f.get("updated"))) if x),
+        "state": {"label": status, "tone": "accent" if done else "neutral" if status.lower() in NOT_STARTED else "good"},
+        "note": f"{key} \"{f.get('summary', '')}\"",
+        "actions": actions,
+    }, status, done
+
+
+def panel(view):
+    found = json.loads(jira("issue", "list", "-q", QUERIES.get(view, QUERIES["Mine"]), "--order-by", "updated", "--raw") or "[]")
+    groups = {}
+    for d in found:
+        row, status, done = issue_row(d)
+        groups.setdefault((done, status), []).append(row)
+    order = sorted(groups, key=lambda k: (k[0], stage(k[1])))
+    out = [{"title": status, "summary": str(len(groups[(done, status)])), "open": not done, "rows": groups[(done, status)]} for done, status in order]
+    left = sum(len(rows) for (done, _), rows in groups.items() if not done)
+    words = "in the sprint" if view == "Sprint" else "assigned to you"
+    return {"summary": f"{left} open issue{'s' if left != 1 else ''} {words}", "tone": "neutral", "groups": out, "refresh": 120}
+
+
+def action(row, act):
+    if act == "open":
+        url = f"{server()}/browse/{row}" if server() else ""
+        if url:
+            subprocess.run(["xdg-open", url], capture_output=True, timeout=20)
+        return {}
+    if act == "start":
+        jira("issue", "move", row, "In Progress")
+        return {"text": f"{row} is in progress", "tone": "good"}
+    return {"error": f"unknown action {act}"}
+
+
 def main():
     req = json.load(sys.stdin)
     kind = req.get("request")
     if kind == "patterns":
         out = {"patterns": [key_pattern(project_keys())],
+               "panel": {"title": "Jira", "icon": "jira-symbolic.svg", "views": VIEWS},
                "instructions": "Jira issue keys you mention, like `PROJ-123` in any project the user's Jira has, are clickable in codey: a click shows a summary card. Write the bare key rather than a Jira URL."}
     elif kind == "lookup":
         out = lookup(req["ref"])
+    elif kind == "panel":
+        out = panel(req.get("view") or VIEWS[0])
+    elif kind == "action":
+        out = action(req["row"], req["action"])
     elif kind == "related":
         out = {"items": []}
     elif kind == "badge":

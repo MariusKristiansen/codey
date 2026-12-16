@@ -50,6 +50,7 @@ headerbar.codey-header { padding-top: 0; padding-bottom: 0; background-image: li
 .codey-dock-tab.active { color: currentColor; background-color: alpha(currentColor, 0.1); box-shadow: inset 0 -2px @accent_color; }
 .codey-drop-zone { background-color: alpha(@accent_bg_color, 0.22); border: 2px solid @accent_bg_color; border-radius: 8px; }
 .codey-panel-strip { padding: 4px 2px; border-left: 1px solid alpha(currentColor, 0.1); background-color: alpha(currentColor, 0.03); }
+.codey-panel-strip-left { border-left: none; border-right: 1px solid alpha(currentColor, 0.1); }
 .codey-panel-button { padding: 6px; min-width: 0; min-height: 0; }
 .codey-panel-button.codey-panel-active { background-color: alpha(currentColor, 0.14); }
 .codey-shell { background-color: #282c34; }

@@ -16,10 +16,12 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
     ("github", &[
         ("plugin.json", include_str!("../plugins/github/plugin.json")),
         ("github.py", include_str!("../plugins/github/github.py")),
+        ("github-symbolic.svg", include_str!("../plugins/github/github-symbolic.svg")),
     ]),
     ("jira", &[
         ("plugin.json", include_str!("../plugins/jira/plugin.json")),
         ("jira.py", include_str!("../plugins/jira/jira.py")),
+        ("jira-symbolic.svg", include_str!("../plugins/jira/jira-symbolic.svg")),
     ]),
 ];
 

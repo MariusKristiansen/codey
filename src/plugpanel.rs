@@ -124,7 +124,7 @@ impl App {
     pub(crate) fn plugin_buttons(self: &Rc<Self>, win: &Rc<crate::Win>) {
         let old: Vec<gtk::Button> = win.panel_buttons.borrow().iter().filter(|(p, _)| matches!(p, Panel::Plugin(_))).map(|(_, b)| b.clone()).collect();
         for b in old {
-            win.strip.remove(&b);
+            b.unparent();
         }
         win.panel_buttons.borrow_mut().retain(|(p, _)| !matches!(p, Panel::Plugin(_)));
         for (runner, _, _) in self.panel_plugins() {
@@ -379,13 +379,26 @@ impl App {
     /// A group or a row: one line, opening to its `rows` when it has any.
     fn plugpanel_node(self: &Rc<Self>, tab: &Rc<Tab>, name: &str, node: &Value, path: &str, group: bool) -> gtk::Widget {
         let s = |k: &str| node[k].as_str().unwrap_or_default();
+        let actions: Vec<&Value> = node["actions"].as_array().into_iter().flatten().collect();
+        let two_lines = !group && !actions.is_empty();
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         line.add_css_class("codey-plug-row");
         let title = gtk::Label::builder().label(s("title")).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
         if group {
             title.add_css_class("heading");
         }
+        if two_lines {
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            title.set_wrap(true);
+            title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            title.set_lines(2);
+            title.set_width_chars(1);
+            title.set_hexpand(true);
+            title.set_tooltip_text(Some(s("title")));
+        }
         line.append(&title);
+        let under = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        under.add_css_class("codey-plug-under");
         let detail = gtk::Label::builder()
             .label(if group { s("summary") } else { s("detail") })
             .xalign(0.0)
@@ -396,7 +409,12 @@ impl App {
             .build();
         detail.add_css_class("dim-label");
         detail.add_css_class("codey-plug-detail");
-        line.append(&detail);
+        if two_lines {
+            detail.set_max_width_chars(-1);
+            under.append(&detail);
+        } else {
+            line.append(&detail);
+        }
         let state = &node["state"];
         let pill_text = state["label"].as_str().unwrap_or_default();
         if !pill_text.is_empty() {
@@ -416,9 +434,9 @@ impl App {
                     crate::refcard::paste_to_prompt(&tab, &note);
                 }
             });
-            line.append(&add);
+            if two_lines { under.append(&add) } else { line.append(&add) }
         }
-        for action in node["actions"].as_array().into_iter().flatten() {
+        for action in actions {
             let (Some(id), Some(label)) = (action["id"].as_str(), action["label"].as_str()) else { continue };
             let b = gtk::Button::builder().label(label).valign(gtk::Align::Center).build();
             b.add_css_class("flat");
@@ -437,8 +455,17 @@ impl App {
                     app.plugpanel_action(&tab, &name, b, &act);
                 }
             });
-            line.append(&b);
+            under.append(&b);
         }
+        let line: gtk::Box = if two_lines {
+            let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            both.add_css_class("codey-plug-two");
+            both.append(&line);
+            both.append(&under);
+            both
+        } else {
+            line
+        };
         let rows: Vec<&Value> = node["rows"].as_array().into_iter().flatten().collect();
         if rows.is_empty() && !group {
             line.add_css_class("codey-plug-leaf");
