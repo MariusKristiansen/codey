@@ -116,8 +116,14 @@ pub struct DockLayout {
 pub struct PanelPlace {
     pub name: String,
     pub area: String,
+    /// Where its group is in its dock's split tree: one step per split,
+    /// `h` (side by side) or `v` (stacked) and the index in it, as in
+    /// `h1/v0`; empty when the group fills the dock.
+    #[serde(default)]
+    pub path: String,
+    /// Layouts saved before the split tree had only a column.
+    #[serde(default, skip_serializing)]
     pub column: u32,
-    pub row: u32,
     pub depth: u32,
     /// In front of the other panels in its frame; for a panel in a window
     /// of its own (area `window`), that the window is open.

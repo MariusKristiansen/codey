@@ -48,15 +48,6 @@ impl Area {
     fn from_name(name: &str) -> Option<Area> {
         Area::ALL.into_iter().find(|a| a.name() == name)
     }
-
-    /// Groups in a side dock stack top to bottom; in the bottom dock, left
-    /// to right.
-    fn stack(self) -> gtk::Orientation {
-        match self {
-            Area::Start | Area::End => gtk::Orientation::Vertical,
-            Area::Bottom => gtk::Orientation::Horizontal,
-        }
-    }
 }
 
 impl Panel {
@@ -125,9 +116,12 @@ enum Side {
 /// Where a drop lands.
 #[derive(Clone)]
 enum Zone {
+    /// At a window edge: outermost in that edge's dock, along the whole edge.
     Edge(Area),
     Join(Rc<PanelGroup>),
-    Split(Rc<PanelGroup>, Side),
+    /// Beside a panel group: in a new column (`across`), or above or below
+    /// it in its column.
+    Split(Rc<PanelGroup>, Side, bool),
     SessionJoin(Rc<SessionGroup>),
     /// Beside a session group: in a new column (`across`) or a new row.
     SessionSplit(Rc<SessionGroup>, Side, bool),
@@ -234,7 +228,8 @@ pub struct Docked {
     windows: RefCell<Vec<(Panel, gtk::Window)>>,
     /// Wires a slot when a panel gets one, the first time it is used.
     on_slot: RefCell<Option<WireSlot>>,
-    areas: RefCell<[Vec<Rc<PanelGroup>>; 3]>,
+    /// Each dock's panel groups.
+    areas: RefCell<[Option<Node>; 3]>,
     pub center: RefCell<Vec<Vec<Rc<SessionGroup>>>>,
     revealed: Cell<[bool; 3]>,
     sizes: Cell<[i32; 3]>,
@@ -322,7 +317,11 @@ fn detach(w: &gtk::Widget) {
     }
 }
 
-/// The widgets side by side (or one above another), in split panes of equal size.
+/// The widgets side by side (or one above another), in split panes of equal
+/// size at first. Each split keeps its share as the space around it changes,
+/// and takes a new one only when its divider is dragged. The share is applied
+/// after the layout pass that changed the space: a position set during one is
+/// not laid out, and a split can be left hiding a child.
 fn chain(orientation: gtk::Orientation, items: &[gtk::Widget]) -> Option<gtk::Widget> {
     let (first, rest) = items.split_first()?;
     if rest.is_empty() {
@@ -335,16 +334,221 @@ fn chain(orientation: gtk::Orientation, items: &[gtk::Widget]) -> Option<gtk::Wi
         .shrink_start_child(false)
         .shrink_end_child(false)
         .wide_handle(true)
+        .hexpand(true)
+        .vexpand(true)
         .build();
-    let n = items.len() as i32;
-    let even = Cell::new(false);
+    let share = Rc::new(Cell::new(1.0 / items.len() as f64));
+    let sh = share.clone();
     paned.connect_max_position_notify(move |p| {
-        if !even.get() && p.max_position() > 0 {
-            even.set(true);
-            p.set_position(p.max_position() / n);
+        let (p, sh) = (p.downgrade(), sh.clone());
+        glib::idle_add_local_once(move || {
+            if let Some(p) = p.upgrade()
+                && p.max_position() > 0
+            {
+                p.set_position((sh.get() * p.max_position() as f64).round() as i32);
+            }
+        });
+    });
+    let dragged = gtk::GestureDrag::new();
+    dragged.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let on_handle = Rc::new(Cell::new(false));
+    let oh = on_handle.clone();
+    dragged.connect_drag_begin(move |g, x, y| {
+        let Some(p) = g.widget().and_downcast::<gtk::Paned>() else { return };
+        let picked = p.pick(x, y, gtk::PickFlags::DEFAULT);
+        let handle = picked.is_some_and(|w| w.parent().as_ref() == Some(p.upcast_ref()) && Some(&w) != p.start_child().as_ref() && Some(&w) != p.end_child().as_ref());
+        oh.set(handle);
+    });
+    dragged.connect_drag_end(move |g, _, _| {
+        if on_handle.replace(false)
+            && let Some(p) = g.widget().and_downcast::<gtk::Paned>()
+            && p.max_position() > 0
+        {
+            share.set(p.position() as f64 / p.max_position() as f64);
         }
     });
+    paned.add_controller(dragged);
     Some(paned.upcast())
+}
+
+/// A dock's layout: groups, split side by side or stacked, as deep as the
+/// user splits them.
+#[derive(Clone)]
+enum Node {
+    Group(Rc<PanelGroup>),
+    Split(gtk::Orientation, Vec<Node>),
+}
+
+/// One step down a split tree: the split's orientation and the child's index.
+type Step = (gtk::Orientation, usize);
+
+/// A group with its path in a saved layout.
+type Saved = (Vec<Step>, Rc<PanelGroup>);
+
+impl Node {
+    fn groups(&self) -> Vec<Rc<PanelGroup>> {
+        match self {
+            Node::Group(g) => vec![g.clone()],
+            Node::Split(_, children) => children.iter().flat_map(Node::groups).collect(),
+        }
+    }
+
+    fn path_of(&self, group: &Rc<PanelGroup>) -> Option<Vec<Step>> {
+        match self {
+            Node::Group(g) => Rc::ptr_eq(g, group).then(Vec::new),
+            Node::Split(o, children) => children.iter().enumerate().find_map(|(i, c)| {
+                let mut rest = c.path_of(group)?;
+                rest.insert(0, (*o, i));
+                Some(rest)
+            }),
+        }
+    }
+
+    /// The tree without `group`; none when it was the last.
+    fn without(self, group: &Rc<PanelGroup>) -> Option<Node> {
+        match self {
+            Node::Group(g) => (!Rc::ptr_eq(&g, group)).then_some(Node::Group(g)),
+            Node::Split(o, children) => Node::split(o, children.into_iter().filter_map(|c| c.without(group)).collect()),
+        }
+    }
+
+    /// A split, kept flat: no split of one, none inside one the same way.
+    fn split(o: gtk::Orientation, children: Vec<Node>) -> Option<Node> {
+        let mut flat = Vec::new();
+        for c in children {
+            match c {
+                Node::Split(co, inner) if co == o => flat.extend(inner),
+                c => flat.push(c),
+            }
+        }
+        match flat.len() {
+            0 => None,
+            1 => flat.pop(),
+            _ => Some(Node::Split(o, flat)),
+        }
+    }
+
+    /// The tree with `new` put beside `anchor`, split the given way.
+    fn beside(self, anchor: &Rc<PanelGroup>, new: &Rc<PanelGroup>, o: gtk::Orientation, after: bool) -> Node {
+        match self {
+            Node::Group(g) if Rc::ptr_eq(&g, anchor) => {
+                let pair = if after { vec![Node::Group(g), Node::Group(new.clone())] } else { vec![Node::Group(new.clone()), Node::Group(g)] };
+                Node::Split(o, pair)
+            }
+            Node::Split(so, children) if so == o && children.iter().any(|c| matches!(c, Node::Group(g) if Rc::ptr_eq(g, anchor))) => {
+                let mut children = children;
+                let i = children.iter().position(|c| matches!(c, Node::Group(g) if Rc::ptr_eq(g, anchor))).expect("anchor is a child");
+                children.insert(if after { i + 1 } else { i }, Node::Group(new.clone()));
+                Node::Split(so, children)
+            }
+            Node::Split(so, children) => Node::Split(so, children.into_iter().map(|c| c.beside(anchor, new, o, after)).collect()),
+            other => other,
+        }
+    }
+
+    /// The tree with `new` along a whole side of it: first or last, split
+    /// the given way.
+    fn along(self, new: &Rc<PanelGroup>, o: gtk::Orientation, first: bool) -> Node {
+        let new = Node::Group(new.clone());
+        let children = if first { vec![new, self] } else { vec![self, new] };
+        Node::split(o, children).expect("two children")
+    }
+
+    /// The group that is a whole side of the tree, if any: alone, or the
+    /// first or last of a split the given way.
+    fn at_side(&self, o: gtk::Orientation, first: bool) -> Option<&Rc<PanelGroup>> {
+        match self {
+            Node::Group(g) => Some(g),
+            Node::Split(so, children) if *so == o => match if first { children.first() } else { children.last() } {
+                Some(Node::Group(g)) => Some(g),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A tree from the groups' saved paths. A group without a path among
+    /// others is a first column saved before paths were.
+    fn build(entries: Vec<Saved>) -> Option<Node> {
+        if let [(path, g)] = &entries[..]
+            && path.is_empty()
+        {
+            return Some(Node::Group(g.clone()));
+        }
+        let o = entries.iter().find_map(|(p, _)| p.first().map(|s| s.0)).unwrap_or(gtk::Orientation::Horizontal);
+        let mut buckets: std::collections::BTreeMap<usize, Vec<Saved>> = Default::default();
+        let mut loose = Vec::new();
+        for (path, g) in entries {
+            match path.split_first() {
+                Some((&(_, i), rest)) => buckets.entry(i).or_default().push((rest.to_vec(), g)),
+                None => loose.push(g),
+            }
+        }
+        if !loose.is_empty() && !buckets.contains_key(&0) {
+            buckets.insert(0, vec![(Vec::new(), loose.remove(0))]);
+        }
+        let children: Vec<Node> = buckets.into_values().filter_map(Node::build).chain(loose.into_iter().map(Node::Group)).collect();
+        Node::split(o, children)
+    }
+
+    /// Puts `new` as near a saved path as the tree allows: at the path when
+    /// its splits are there, else beside the deepest group on the way.
+    fn put_at(self, path: &[Step], new: &Rc<PanelGroup>) -> Node {
+        let Some((&(o, i), rest)) = path.split_first() else {
+            return self.along(new, gtk::Orientation::Horizontal, false);
+        };
+        match self {
+            Node::Split(so, mut children) if so == o => {
+                if i < children.len() {
+                    let child = children.remove(i);
+                    children.insert(i, child.put_at(rest, new));
+                } else {
+                    children.push(Node::Group(new.clone()));
+                }
+                Node::Split(so, children)
+            }
+            other if i == 0 => other.put_at(rest, new),
+            other => Node::split(o, vec![other, Node::Group(new.clone())]).expect("two children"),
+        }
+    }
+
+    fn widget(&self) -> gtk::Widget {
+        match self {
+            Node::Group(g) => g.root.clone().upcast(),
+            Node::Split(o, children) => {
+                let items: Vec<gtk::Widget> = children.iter().map(Node::widget).collect();
+                chain(*o, &items).expect("a split has children")
+            }
+        }
+    }
+}
+
+fn encode_path(path: &[Step]) -> String {
+    path.iter().map(|(o, i)| format!("{}{i}", if *o == gtk::Orientation::Horizontal { 'h' } else { 'v' })).collect::<Vec<_>>().join("/")
+}
+
+/// A saved panel's place in its dock's split tree. Layouts saved before
+/// the tree had only a column: groups stacked in a side dock, side by side
+/// in the bottom one.
+fn saved_path(area: Area, place: &PanelPlace) -> Vec<Step> {
+    if !place.path.is_empty() || place.column == 0 {
+        return decode_path(&place.path);
+    }
+    let o = if area == Area::Bottom { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical };
+    vec![(o, place.column as usize)]
+}
+
+fn decode_path(text: &str) -> Vec<Step> {
+    text.split('/')
+        .filter_map(|step| {
+            let o = match step.chars().next()? {
+                'h' => gtk::Orientation::Horizontal,
+                'v' => gtk::Orientation::Vertical,
+                _ => return None,
+            };
+            Some((o, step[1..].parse().ok()?))
+        })
+        .collect()
 }
 
 fn frame_paned(orientation: gtk::Orientation, keep_start: bool) -> gtk::Paned {
@@ -440,7 +644,7 @@ impl Docked {
     fn group_of(&self, panel: Panel) -> Option<(Area, Rc<PanelGroup>)> {
         let areas = self.areas.borrow();
         Area::ALL.into_iter().find_map(|a| {
-            areas[a.index()].iter().find(|g| g.panels.borrow().iter().any(|(p, _)| *p == panel)).map(|g| (a, g.clone()))
+            self.groups_in(&areas, a).into_iter().find(|g| g.panels.borrow().iter().any(|(p, _)| *p == panel)).map(|g| (a, g))
         })
     }
 
@@ -449,9 +653,18 @@ impl Docked {
         self.slot(panel).is_mapped()
     }
 
-    fn area_of_group(&self, group: &Rc<PanelGroup>) -> Option<(Area, usize)> {
+    fn area_of_group(&self, group: &Rc<PanelGroup>) -> Option<Area> {
         let areas = self.areas.borrow();
-        Area::ALL.into_iter().find_map(|a| areas[a.index()].iter().position(|g| Rc::ptr_eq(g, group)).map(|i| (a, i)))
+        Area::ALL.into_iter().find(|a| areas[a.index()].as_ref().is_some_and(|n| n.path_of(group).is_some()))
+    }
+
+    fn groups_in(&self, areas: &[Option<Node>; 3], area: Area) -> Vec<Rc<PanelGroup>> {
+        areas[area.index()].as_ref().map(Node::groups).unwrap_or_default()
+    }
+
+    fn all_groups(&self) -> Vec<Rc<PanelGroup>> {
+        let areas = self.areas.borrow();
+        Area::ALL.into_iter().flat_map(|a| self.groups_in(&areas, a)).collect()
     }
 
     /// Sessions in their order: column by column, group by group.
@@ -479,14 +692,15 @@ impl Docked {
         let mut panels = Vec::new();
         let areas = self.areas.borrow();
         for a in Area::ALL {
-            for (gi, g) in areas[a.index()].iter().enumerate() {
+            let Some(tree) = &areas[a.index()] else { continue };
+            for g in tree.groups() {
                 let front = g.front();
+                let path = encode_path(&tree.path_of(&g).unwrap_or_default());
                 for (depth, (p, _)) in g.panels.borrow().iter().enumerate() {
                     panels.push(PanelPlace {
                         name: p.name().into(),
                         area: a.name().into(),
-                        column: gi as u32,
-                        row: 0,
+                        path: path.clone(),
                         depth: depth as u32,
                         front: front == Some(*p),
                         ..Default::default()
@@ -523,22 +737,22 @@ impl Docked {
 
     /// Lays a dock's groups out again, and shows it when it is open and has any.
     fn render_area(&self, area: Area) {
-        let groups: Vec<gtk::Widget> = self.areas.borrow()[area.index()].iter().map(|g| g.root.clone().upcast()).collect();
+        let tree = self.areas.borrow()[area.index()].clone();
         let b = &self.area_boxes[area.index()];
-        for g in &groups {
-            detach(g);
+        for g in tree.as_ref().map(Node::groups).unwrap_or_default() {
+            detach(g.root.upcast_ref());
         }
         while let Some(c) = b.first_child() {
             b.remove(&c);
         }
-        if let Some(w) = chain(area.stack(), &groups) {
-            b.append(&w);
+        if let Some(tree) = tree {
+            b.append(&tree.widget());
         }
         self.sync_area(area);
     }
 
     fn sync_area(&self, area: Area) {
-        let show = self.revealed.get()[area.index()] && !self.areas.borrow()[area.index()].is_empty();
+        let show = self.revealed.get()[area.index()] && self.areas.borrow()[area.index()].is_some();
         let b = &self.area_boxes[area.index()];
         if show && !b.get_visible() {
             let mut p = self.pending.get();
@@ -682,24 +896,22 @@ impl Docked {
                     if !self.area_boxes[a.index()].get_visible() {
                         continue;
                     }
-                    for g in &areas[a.index()] {
+                    for g in self.groups_in(&areas, a) {
                         let Some(b) = g.root.compute_bounds(&self.root) else { continue };
                         if !b.contains_point(&pt) {
                             continue;
                         }
-                        let vertical = a.stack() == gtk::Orientation::Vertical;
-                        let (pos, len) = if vertical { (y - b.y(), b.height()) } else { (x - b.x(), b.width()) };
-                        let part = |start: f32, size: f32| {
-                            if vertical {
-                                graphene::Rect::new(b.x(), b.y() + start, b.width(), size)
-                            } else {
-                                graphene::Rect::new(b.x() + start, b.y(), size, b.height())
-                            }
-                        };
-                        return Some(if pos < len * 0.25 {
-                            (Zone::Split(g.clone(), Side::Before), part(0.0, len / 2.0))
-                        } else if pos > len * 0.75 {
-                            (Zone::Split(g.clone(), Side::After), part(len / 2.0, len / 2.0))
+                        let (fx, fy) = ((x - b.x()) / b.width(), (y - b.y()) / b.height());
+                        let (hw, hh) = (b.width() / 2.0, b.height() / 2.0);
+                        let edges = [
+                            (fx, Side::Before, true, graphene::Rect::new(b.x(), b.y(), hw, b.height())),
+                            (1.0 - fx, Side::After, true, graphene::Rect::new(b.x() + hw, b.y(), hw, b.height())),
+                            (fy, Side::Before, false, graphene::Rect::new(b.x(), b.y(), b.width(), hh)),
+                            (1.0 - fy, Side::After, false, graphene::Rect::new(b.x(), b.y() + hh, b.width(), hh)),
+                        ];
+                        let nearest = edges.iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("four edges");
+                        return Some(if nearest.0 < 0.25 {
+                            (Zone::Split(g.clone(), nearest.1, nearest.2), nearest.3)
                         } else {
                             (Zone::Join(g.clone()), b)
                         });
@@ -737,7 +949,7 @@ impl Docked {
         for g in self.center.borrow().iter().flatten() {
             g.catcher.set_can_target(on);
         }
-        for g in self.areas.borrow().iter().flatten() {
+        for g in self.all_groups() {
             g.catcher.set_can_target(on);
         }
         if !on {
@@ -1199,7 +1411,7 @@ impl App {
 
     /// Labels the window's panel tabs again, after plug-ins changed their titles or icons.
     pub(crate) fn relabel_panels(&self, win: &Win) {
-        for group in win.docked.areas.borrow().iter().flatten() {
+        for group in win.docked.all_groups() {
             for (panel, tab) in group.panels.borrow().iter() {
                 label_panel_tab(tab, *panel);
             }
@@ -1237,9 +1449,12 @@ impl App {
             let (paned, _) = d.area_paned(area);
             let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
             paned.connect_max_position_notify(move |_| {
-                if let Some(win) = ww.upgrade() {
-                    win.docked.apply_size(area);
-                }
+                let ww = ww.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(win) = ww.upgrade() {
+                        win.docked.apply_size(area);
+                    }
+                });
                 let _ = &wa;
             });
             let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
@@ -1440,7 +1655,14 @@ impl App {
         stack.set_hexpand(true);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("codey-panel-group");
-        root.append(&tabs);
+        let row = gtk::ScrolledWindow::builder()
+            .child(&tabs)
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .build();
+        root.append(&row);
         let catcher = gtk::Box::new(gtk::Orientation::Vertical, 0);
         catcher.set_can_target(false);
         let layer = gtk::Overlay::builder().child(&stack).vexpand(true).build();
@@ -1477,7 +1699,10 @@ impl App {
             group.stack.set_visible_child_name(next.name());
         }
         if group.panels.borrow().is_empty() {
-            win.docked.areas.borrow_mut()[area.index()].retain(|g| !Rc::ptr_eq(g, &group));
+            let mut areas = win.docked.areas.borrow_mut();
+            let tree = areas[area.index()].take();
+            areas[area.index()] = tree.and_then(|t| t.without(&group));
+            drop(areas);
             win.docked.render_area(area);
         }
         group.sync_tabs();
@@ -1501,48 +1726,86 @@ impl App {
 
     /// Places a panel at a zone, out of wherever it was.
     fn place_panel(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, zone: &Zone) -> Option<Area> {
-        let group = match zone {
+        let alone = |g: &Rc<PanelGroup>| g.panels.borrow().len() == 1 && g.panels.borrow()[0].0 == panel;
+        match zone {
             Zone::Join(g) => {
                 if g.panels.borrow().iter().any(|(p, _)| *p == panel) {
                     g.stack.set_visible_child_name(panel.name());
-                    return win.docked.area_of_group(g).map(|(a, _)| a);
+                    return win.docked.area_of_group(g);
                 }
-                g.clone()
-            }
-            Zone::Split(g, side) => {
-                let alone = g.panels.borrow().len() == 1 && g.panels.borrow()[0].0 == panel;
-                if alone {
-                    return win.docked.area_of_group(g).map(|(a, _)| a);
-                }
-                let new = self.new_panel_group();
-                let (anchor, _) = (g.clone(), ());
+                let group = g.clone();
                 self.unplace(win, panel);
-                let (area, i) = win.docked.area_of_group(&anchor)?;
-                win.docked.areas.borrow_mut()[area.index()].insert(if *side == Side::After { i + 1 } else { i }, new.clone());
-                self.put_in_group(win, &new, panel, None);
-                win.docked.render_area(area);
-                new.stack.set_visible_child_name(panel.name());
-                return Some(area);
+                self.put_in_group(win, &group, panel, None);
+                group.stack.set_visible_child_name(panel.name());
+                win.docked.area_of_group(&group)
+            }
+            Zone::Split(g, side, across) => {
+                if alone(g) {
+                    return win.docked.area_of_group(g);
+                }
+                let anchor = g.clone();
+                self.unplace(win, panel);
+                let area = win.docked.area_of_group(&anchor)?;
+                let o = if *across { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical };
+                let new = self.new_panel_group();
+                self.change_tree(win, area, |t| t.map(|t| t.beside(&anchor, &new, o, *side == Side::After)));
+                self.put_new(win, &new, panel, area)
             }
             Zone::Edge(area) => {
-                let alone = win.docked.group_of(panel).is_some_and(|(a, g)| a == *area && g.panels.borrow().len() == 1);
-                if alone {
+                let first = *area == Area::Start;
+                let o = if *area == Area::Bottom { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+                let outer = win.docked.areas.borrow()[area.index()].as_ref().and_then(|t| t.at_side(o, first).cloned()).is_some_and(|g| alone(&g));
+                if outer {
                     return Some(*area);
                 }
                 self.unplace(win, panel);
                 let new = self.new_panel_group();
-                win.docked.areas.borrow_mut()[area.index()].push(new.clone());
-                self.put_in_group(win, &new, panel, None);
-                win.docked.render_area(*area);
-                new.stack.set_visible_child_name(panel.name());
-                return Some(*area);
+                self.change_tree(win, *area, |t| {
+                    Some(match t {
+                        Some(t) => t.along(&new, o, first),
+                        None => Node::Group(new.clone()),
+                    })
+                });
+                self.put_new(win, &new, panel, *area)
             }
-            _ => return None,
-        };
-        self.unplace(win, panel);
-        self.put_in_group(win, &group, panel, None);
+            _ => None,
+        }
+    }
+
+    fn change_tree(&self, win: &Win, area: Area, change: impl FnOnce(Option<Node>) -> Option<Node>) {
+        let mut areas = win.docked.areas.borrow_mut();
+        let tree = areas[area.index()].take();
+        areas[area.index()] = change(tree);
+    }
+
+    /// Fills a group just added to a dock with its panel and lays the dock out.
+    fn put_new(self: &Rc<Self>, win: &Rc<Win>, group: &Rc<PanelGroup>, panel: Panel, area: Area) -> Option<Area> {
+        self.put_in_group(win, group, panel, None);
+        win.docked.render_area(area);
         group.stack.set_visible_child_name(panel.name());
-        win.docked.area_of_group(&group).map(|(a, _)| a)
+        Some(area)
+    }
+
+    /// Places a panel where a saved layout had it: in the group at that path,
+    /// else in a new group put there.
+    fn place_saved(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, area: Area, place: &PanelPlace) {
+        let path = saved_path(area, place);
+        let existing = win.docked.areas.borrow()[area.index()]
+            .as_ref()
+            .and_then(|t| t.groups().into_iter().find(|g| t.path_of(g).as_deref() == Some(&path[..])));
+        if let Some(g) = existing {
+            self.place_panel(win, panel, &Zone::Join(g));
+            return;
+        }
+        self.unplace(win, panel);
+        let new = self.new_panel_group();
+        self.change_tree(win, area, |t| {
+            Some(match t {
+                Some(t) => t.put_at(&path, &new),
+                None => Node::Group(new.clone()),
+            })
+        });
+        self.put_new(win, &new, panel, area);
     }
 
     fn drop_panel(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, zone: Zone) {
@@ -1581,21 +1844,18 @@ impl App {
             return area;
         }
         let place = win.saved_places.borrow().iter().find(|p| p.name == panel.name()).cloned();
-        let area = place.as_ref().and_then(|p| Area::from_name(&p.area)).unwrap_or(panel.home());
-        let existing = {
-            let areas = win.docked.areas.borrow();
-            let groups = &areas[area.index()];
-            match &place {
-                Some(p) => groups.get(p.column as usize).cloned(),
-                None => groups.last().cloned(),
+        match place.as_ref().and_then(|p| Some((Area::from_name(&p.area)?, p))) {
+            Some((area, p)) => {
+                self.place_saved(win, panel, area, p);
+                area
             }
-        };
-        let zone = match existing {
-            Some(g) => Zone::Join(g),
-            None => Zone::Edge(area),
-        };
-        self.place_panel(win, panel, &zone);
-        area
+            None => {
+                let area = panel.home();
+                let last = win.docked.areas.borrow()[area.index()].as_ref().and_then(|t| t.groups().last().cloned());
+                self.place_panel(win, panel, &last.map_or(Zone::Edge(area), Zone::Join));
+                area
+            }
+        }
     }
 
     /// Brings a panel forward in its dock, opening the dock when closed.
@@ -1761,15 +2021,35 @@ impl App {
         *win.saved_places.borrow_mut() = layout.panels.clone();
         win.docked.sizes.set(Area::ALL.map(|a| layout.sizes[a.saved()]).map(|s| if s <= 0 { 300 } else { s }));
         let mut places: Vec<(Area, PanelPlace)> = layout.panels.iter().filter_map(|p| Some((Area::from_name(&p.area)?, p.clone()))).collect();
-        places.sort_by_key(|(a, p)| (a.index(), p.column, p.depth));
+        places.sort_by_key(|(a, p)| (a.index(), p.depth));
+        let mut groups: Vec<(Area, Vec<Step>, Rc<PanelGroup>)> = Vec::new();
         for (area, p) in &places {
             let Some(panel) = Panel::from_name(&p.name) else { continue };
-            let group = win.docked.areas.borrow()[area.index()].get(p.column as usize).cloned();
-            let zone = match group {
-                Some(g) => Zone::Join(g),
-                None => Zone::Edge(*area),
+            let path = saved_path(*area, p);
+            let group = match groups.iter().find(|(a, gp, _)| a == area && *gp == path) {
+                Some((_, _, g)) => g.clone(),
+                None => {
+                    let g = self.new_panel_group();
+                    groups.push((*area, path, g.clone()));
+                    g
+                }
             };
-            self.place_panel(win, panel, &zone);
+            self.unplace(win, panel);
+            self.put_in_group(win, &group, panel, None);
+        }
+        for area in Area::ALL {
+            let entries: Vec<Saved> = groups.iter().filter(|(a, _, _)| *a == area).map(|(_, p, g)| (p.clone(), g.clone())).collect();
+            if entries.is_empty() {
+                continue;
+            }
+            self.change_tree(win, area, |t| {
+                let built = Node::build(entries);
+                match (t, built) {
+                    (Some(t), Some(b)) => Some(Node::split(gtk::Orientation::Horizontal, vec![t, b]).expect("two children")),
+                    (t, b) => t.or(b),
+                }
+            });
+            win.docked.render_area(area);
         }
         for (_, p) in places.iter().filter(|(_, p)| p.front) {
             if let Some(panel) = Panel::from_name(&p.name)
@@ -1824,5 +2104,30 @@ impl SessionPage for adw::TabPage {
         if let Some(v) = self.view() {
             v.close_page(self);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(area: &str, path: &str, column: u32) -> PanelPlace {
+        PanelPlace { name: "stage".into(), area: area.into(), path: path.into(), column, ..Default::default() }
+    }
+
+    #[test]
+    fn paths_round_trip() {
+        let path = vec![(gtk::Orientation::Horizontal, 0), (gtk::Orientation::Vertical, 2), (gtk::Orientation::Horizontal, 1)];
+        assert_eq!(encode_path(&path), "h0/v2/h1");
+        assert_eq!(decode_path("h0/v2/h1"), path);
+        assert!(decode_path("").is_empty());
+    }
+
+    #[test]
+    fn old_columns_keep_their_layout() {
+        assert_eq!(saved_path(Area::End, &place("end", "", 2)), vec![(gtk::Orientation::Vertical, 2)]);
+        assert_eq!(saved_path(Area::Bottom, &place("bottom", "", 1)), vec![(gtk::Orientation::Horizontal, 1)]);
+        assert!(saved_path(Area::End, &place("end", "", 0)).is_empty());
+        assert_eq!(saved_path(Area::End, &place("end", "h1", 3)), vec![(gtk::Orientation::Horizontal, 1)]);
     }
 }
