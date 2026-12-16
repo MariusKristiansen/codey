@@ -197,7 +197,7 @@ Undocumented internals are only used to fill gaps:
 
 | Internal | Used for |
 |---|---|
-| `~/.claude/sessions/<pid>.json` | your `/rename` names as tab titles; the "already running in another terminal" guard; status of sessions outside codey; fallback if hooks stop arriving |
+| `~/.claude/sessions/<pid>.json` | your `/rename` names as tab titles; the "already running in another terminal" guard; status of sessions outside codey; fallback if hooks stop arriving. Claude Code writes it once a session starts working; until then codey takes a resumed session's id and name from its command line |
 | `~/.claude/projects/*/<id>.jsonl` | folder and title for sessions reopened by id from the menu; the recent list; session search (message text) |
 | `CLAUDECODE`, `CLAUDE_CODE_*` env vars | removed so sessions started from inside a Claude session save their transcripts |
 
