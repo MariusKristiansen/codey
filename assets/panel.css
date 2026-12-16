@@ -10,6 +10,7 @@
 }
 .hb { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 12px; background: var(--hb-bg); color: var(--hb-fg); border-bottom: 1px solid var(--hb-line); font: 13px/1.2 system-ui, "Ubuntu", "Cantarell", sans-serif; user-select: none; }
 .hb-title { font-weight: 700; flex: 0 0 auto; }
+.codey-nameless .hb-title { display: none; }
 .hb-sub { flex: 1 1 auto; min-width: 0; margin: 0 6px 0 8px; color: var(--hb-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hb-sub small { font-size: inherit; opacity: .75; }
 .hb-pick { flex: 0 1 auto; min-width: 0; max-width: 40%; height: 28px; margin-left: 8px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--hb-hover); color: inherit; font: 600 13px/1 system-ui, "Ubuntu", "Cantarell", sans-serif; cursor: pointer; }

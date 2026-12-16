@@ -6,6 +6,7 @@ mod codelink;
 mod cursor;
 mod demo;
 mod dock;
+mod toptabs;
 mod doctor;
 mod diff;
 mod files;
@@ -1273,8 +1274,10 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     let side_end = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     side_end.add_css_class("codey-side");
     side_end.add_css_class("codey-side-end");
+    let docked = dock::Docked::new();
     let tab_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     tab_frame.set_hexpand(true);
+    tab_frame.append(&docked.top_tabs);
     tab_row.append(&tab_frame);
     let tab_actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     tab_actions.set_valign(gtk::Align::Center);
@@ -1318,7 +1321,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .default_width(width)
         .default_height(height)
         .build();
-    let docked = dock::Docked::new();
     let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
     strip.add_css_class("codey-panel-strip");
     let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL

@@ -36,6 +36,7 @@ impl App {
         head.add_css_class("codey-shell-head");
         let title = gtk::Label::new(Some("Terminal"));
         title.add_css_class("codey-shell-title");
+        title.add_css_class("codey-panel-name");
         let folder = gtk::Label::builder()
             .hexpand(true)
             .xalign(0.0)
