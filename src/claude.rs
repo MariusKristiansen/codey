@@ -87,14 +87,7 @@ fn is_uuid(s: &str) -> bool {
 }
 
 pub fn resume_args(pid: i32) -> Vec<String> {
-    let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
-        return Vec::new();
-    };
-    let argv: Vec<String> = raw
-        .split(|b| *b == 0)
-        .filter(|a| !a.is_empty())
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect();
+    let argv = argv(pid);
     let mut out = Vec::new();
     let mut skip = false;
     for a in argv.into_iter().skip(1) {
@@ -118,12 +111,54 @@ pub fn resume_args(pid: i32) -> Vec<String> {
     out
 }
 
+/// The running interactive claude processes.
+pub fn claude_pids() -> Vec<i32> {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "claude"))
+        .filter(|pid| stat_fields(*pid).and_then(|f| f.get(1).cloned()).is_some_and(|state| state != "Z"))
+        .filter(|pid| !argv(*pid).iter().any(|a| a == "-p" || a == "--print"))
+        .collect()
+}
+
+fn argv(pid: i32) -> Vec<String> {
+    let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return Vec::new();
+    };
+    raw.split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+/// The session a claude process was started on, and its name, from its
+/// command line: `--resume <id>` or `--session-id <id>`.
+pub fn session_from_args(pid: i32) -> Option<(String, Option<String>)> {
+    let args = argv(pid);
+    let value = |flags: &[&str]| {
+        args.iter().enumerate().find_map(|(i, a)| {
+            flags.iter().find_map(|f| {
+                if a == f {
+                    args.get(i + 1).cloned()
+                } else {
+                    a.strip_prefix(&format!("{f}=")).map(str::to_string)
+                }
+            })
+        })
+    };
+    let id = value(&["-r", "--resume", "--session-id"]).filter(|id| is_uuid(id))?;
+    Some((id, value(&["-n", "--name"])))
+}
+
+/// The claude sessions running, by pid. Claude Code writes a session's file
+/// in `~/.claude/sessions` only once the session starts working, so a
+/// session resumed and still idle is found by its command line instead.
 pub fn live_sessions() -> HashMap<i32, LiveSession> {
     let mut out = HashMap::new();
-    let Ok(dir) = fs::read_dir(home().join(".claude/sessions")) else {
-        return out;
-    };
-    for entry in dir.flatten() {
+    for entry in fs::read_dir(home().join(".claude/sessions")).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
@@ -152,6 +187,14 @@ pub fn live_sessions() -> HashMap<i32, LiveSession> {
                 status: s.status,
             },
         );
+    }
+    for pid in claude_pids() {
+        if out.contains_key(&pid) {
+            continue;
+        }
+        let Some((session_id, name)) = session_from_args(pid) else { continue };
+        let cwd = fs::read_link(format!("/proc/{pid}/cwd")).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        out.insert(pid, LiveSession { pid, args: resume_args(pid), session_id, cwd, name, status: None });
     }
     out
 }
@@ -316,3 +359,4 @@ pub fn latest_continuation(id: &str) -> String {
     }
     id
 }
+

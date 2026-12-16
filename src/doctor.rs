@@ -114,28 +114,17 @@ fn check_sessions_dir() -> Vec<Finding> {
             }
         }
     }
-    let claude_running = fs::read_dir("/proc")
+    let unwritten = crate::claude::claude_pids()
         .into_iter()
-        .flatten()
-        .flatten()
-        .any(|e| {
-            fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim() == "claude")
-                && fs::read_to_string(e.path().join("stat"))
-                    .ok()
-                    .and_then(|s| s.rfind(')').and_then(|i| s[i + 2..].chars().next()))
-                    .is_some_and(|state| state != 'Z')
-        });
-    if checked == 0 && claude_running {
-        findings.push(Finding::problem(
-            area,
-            "claude is running but there are no sessions files: tab titles, the duplicate-session guard and outside-codey status won't work",
-        ));
-    }
+        .filter(|pid| !home().join(format!(".claude/sessions/{pid}.json")).is_file())
+        .count();
     if findings.is_empty() {
-        findings.push(Finding::ok(
-            area,
-            format!("{checked} files have the expected fields"),
-        ));
+        let idle = if unwritten > 0 {
+            format!("; {unwritten} running claude without one yet (written once a session starts working; codey reads a resumed one's id from its command line)")
+        } else {
+            String::new()
+        };
+        findings.push(Finding::ok(area, format!("{checked} files have the expected fields{idle}")));
     }
     findings
 }
