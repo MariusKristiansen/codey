@@ -12,18 +12,41 @@ use webkit::prelude::*;
 const TOAST_WIDTH: i32 = 360;
 
 /// A panel: one page of each per window, docked where the user put it,
-/// showing the current session's part.
+/// showing the current session's part. Each plug-in with a panel has one,
+/// by the plug-in's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Stage,
     Files,
     Terminal,
     Secrets,
-    Plugins,
+    Plugin(&'static str),
+}
+
+thread_local! {
+    static NAMES: RefCell<std::collections::HashSet<&'static str>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// One `'static` copy per distinct name: plug-in names are few and live as
+/// long as codey.
+fn intern(name: &str) -> &'static str {
+    NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        if let Some(n) = names.get(name) {
+            return *n;
+        }
+        let n: &'static str = Box::leak(name.to_string().into_boxed_str());
+        names.insert(n);
+        n
+    })
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [Panel::Stage, Panel::Files, Panel::Terminal, Panel::Secrets, Panel::Plugins];
+    pub const BUILT_IN: [Panel; 4] = [Panel::Stage, Panel::Files, Panel::Terminal, Panel::Secrets];
+
+    pub fn plugin(name: &str) -> Panel {
+        Panel::Plugin(intern(name))
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -31,14 +54,17 @@ impl Panel {
             Panel::Files => "files",
             Panel::Terminal => "terminal",
             Panel::Secrets => "secrets",
-            Panel::Plugins => "plugins",
+            Panel::Plugin(name) => intern(&format!("plugin:{name}")),
         }
     }
 
     pub fn from_name(name: &str) -> Option<Panel> {
         match name {
             "diff" => Some(Panel::Files),
-            _ => Panel::ALL.into_iter().find(|p| p.name() == name),
+            _ => match name.strip_prefix("plugin:") {
+                Some(plugin) => Some(Panel::plugin(plugin)),
+                None => Panel::BUILT_IN.into_iter().find(|p| p.name() == name),
+            },
         }
     }
 }
@@ -132,7 +158,7 @@ pub(crate) fn panel_mode(app: &Rc<App>, tab: &Rc<Tab>, panel: Panel, mode: &str)
         Panel::Files => crate::files::files_js(tab, &format!("codey.mode('{mode}')")),
         Panel::Terminal => app.shell_mode(tab, mode),
         Panel::Secrets => app.secrets_mode(tab, mode),
-        Panel::Plugins => app.plugpanel_mode(tab, mode),
+        Panel::Plugin(name) => app.plugpanel_mode(tab, name, mode),
     }
 }
 
@@ -242,7 +268,7 @@ impl App {
             Panel::Files => self.ensure_files(tab).upcast(),
             Panel::Terminal => self.ensure_shell(tab).upcast(),
             Panel::Secrets => self.ensure_secrets(tab).upcast(),
-            Panel::Plugins => self.ensure_plugpanel(tab).upcast(),
+            Panel::Plugin(name) => self.ensure_plugpanel(tab, name).upcast(),
         }
     }
 
@@ -251,12 +277,44 @@ impl App {
         match panel {
             Panel::Terminal => self.shell_focus(tab),
             Panel::Secrets => self.secrets_focus(tab),
-            Panel::Stage | Panel::Files | Panel::Plugins => {}
+            Panel::Stage | Panel::Files | Panel::Plugin(_) => {}
         }
     }
 
+    /// A panel's button on the window's strip: opens the panel, or closes
+    /// its dock when it already shows.
+    pub(crate) fn add_strip_button(self: &Rc<Self>, win: &Rc<crate::Win>, panel: Panel) -> gtk::Button {
+        let button = gtk::Button::builder().child(&gtk::Image::from_gicon(&panel.icon())).tooltip_text(panel.tip()).build();
+        button.add_css_class("flat");
+        button.add_css_class("codey-panel-button");
+        win.strip.append(&button);
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        button.connect_clicked(move |_| {
+            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
+            if panel == Panel::Stage
+                && let Some(t) = app.selected_tab(&win)
+                && t.store.borrow().is_none()
+            {
+                app.load_store(&t);
+            }
+            app.toggle_dock_panel(&win, panel);
+        });
+        let apart = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        apart.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) {
+                app.panel_window(&win, panel, (0, 0), true);
+            }
+        });
+        button.add_controller(apart);
+        button.set_tooltip_text(Some(&format!("{}\nRight-click: in a window of its own", panel.tip())));
+        win.panel_buttons.borrow_mut().push((panel, button.clone()));
+        button
+    }
+
     pub(crate) fn sync_strip(&self, win: &crate::Win) {
-        for (panel, button) in &win.panel_buttons {
+        for (panel, button) in win.panel_buttons.borrow().iter() {
             if win.docked.shown(*panel) {
                 button.add_css_class("codey-panel-active");
             } else {

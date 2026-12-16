@@ -101,7 +101,8 @@ struct Tab {
 struct Win {
     window: adw::ApplicationWindow,
     docked: dock::Docked,
-    panel_buttons: Vec<(float::Panel, gtk::Button)>,
+    strip: gtk::Box,
+    panel_buttons: RefCell<Vec<(float::Panel, gtk::Button)>>,
     saved_places: RefCell<Vec<state::PanelPlace>>,
     toolbar: adw::ToolbarView,
     header: adw::HeaderBar,
@@ -1323,16 +1324,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
         .build();
     let strip = gtk::Box::new(gtk::Orientation::Vertical, 2);
     strip.add_css_class("codey-panel-strip");
-    let panel_buttons: Vec<(float::Panel, gtk::Button)> = float::Panel::ALL
-        .into_iter()
-        .map(|panel| {
-            let button = gtk::Button::builder().icon_name(panel.icon()).tooltip_text(panel.tip()).build();
-            button.add_css_class("flat");
-            button.add_css_class("codey-panel-button");
-            strip.append(&button);
-            (panel, button)
-        })
-        .collect();
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     body.append(&docked.root);
     body.append(&strip);
@@ -1360,7 +1351,8 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     let win = Rc::new(Win {
         window: window.clone(),
         docked,
-        panel_buttons: panel_buttons.clone(),
+        strip: strip.clone(),
+        panel_buttons: RefCell::new(Vec::new()),
         saved_places: RefCell::new(Vec::new()),
         toolbar: toolbar.clone(),
         header: header.clone(),
@@ -1374,21 +1366,10 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
     });
     app.windows.borrow_mut().push(win.clone());
     app.watch_dock(&win);
-    app.plugpanel_button(&win);
-    for (panel, button) in &panel_buttons {
-        let (wa, ww) = (Rc::downgrade(app), Rc::downgrade(&win));
-        let panel = *panel;
-        button.connect_clicked(move |_| {
-            let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return };
-            if panel == float::Panel::Stage
-                && let Some(t) = app.selected_tab(&win)
-                && t.store.borrow().is_none()
-            {
-                app.load_store(&t);
-            }
-            app.toggle_dock_panel(&win, panel);
-        });
+    for panel in float::Panel::BUILT_IN {
+        app.add_strip_button(&win, panel);
     }
+    app.plugin_buttons(&win);
     app.top_bar_mode(&win);
     {
         let motion = gtk::EventControllerMotion::new();
@@ -1508,11 +1489,6 @@ fn make_window(app: &Rc<App>, size: Option<(i32, i32)>) -> Rc<Win> {
             }
         });
     }
-    add_action(app, &window, "toggle-plugins", |app| {
-        if let Some(t) = app.current_tab() {
-            app.toggle_panel(&t, float::Panel::Plugins);
-        }
-    });
     add_action(app, &window, "toggle-terminal", |app| {
         if let Some(t) = app.current_tab() {
             app.toggle_panel(&t, float::Panel::Terminal);
