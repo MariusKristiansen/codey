@@ -61,7 +61,7 @@ def facts_of(a):
     sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
     dest = spec.get("destination", {})
     sync, health, op = status.get("sync", {}), status.get("health", {}), status.get("operationState", {})
-    revision = sync.get("revision") or ", ".join(r[:7] for r in sync.get("revisions") or [])
+    revision = sync.get("revision") or ", ".join(dict.fromkeys(r[:7] for r in sync.get("revisions") or []))
     return {
         "sync": sync.get("status", "Unknown"),
         "health": health.get("status", "Unknown"),
@@ -69,16 +69,20 @@ def facts_of(a):
         "project": spec.get("project", ""),
         "namespace": dest.get("namespace", ""),
         "cluster": dest.get("name") or dest.get("server", ""),
-        "target": ", ".join(s.get("targetRevision") or "HEAD" for s in sources),
+        "target": ", ".join(dict.fromkeys(s.get("targetRevision") or "HEAD" for s in sources)),
         "repo": ", ".join(re.sub(r"^https?://|\.git$", "", s.get("repoURL", "")) + (f"/{s['path']}" if s.get("path") else "") for s in sources),
         "revision": revision[:7] if sync.get("revision") else revision,
-        "synced": op.get("finishedAt") or (status.get("reconciledAt")),
+        "synced": op.get("finishedAt"),
         "op_phase": op.get("phase", ""),
         "op_message": op.get("message", ""),
         "conditions": [(c.get("type", ""), c.get("message", "")) for c in status.get("conditions") or []],
         "images": status.get("summary", {}).get("images") or [],
         "auto": "automated" in (spec.get("syncPolicy") or {}),
     }
+
+
+def errors(f):
+    return [c for c in f["conditions"] if c[0].endswith("Error")] or f["op_phase"] in ("Failed", "Error")
 
 
 def problems(a):
@@ -88,14 +92,14 @@ def problems(a):
         out.append(f["health"])
     if f["sync"] != "Synced":
         out.append(f["sync"])
-    if f["conditions"] or f["op_phase"] in ("Failed", "Error"):
+    if errors(f):
         out.append("Errors")
     return out
 
 
 def tone(a):
     f = facts_of(a)
-    if f["conditions"] or f["op_phase"] in ("Failed", "Error"):
+    if errors(f):
         return "bad"
     t = HEALTH_TONE.get(f["health"], "warn")
     if t == "good" and f["sync"] != "Synced":
@@ -119,7 +123,8 @@ def resource_rows(a):
                 "note": f"{name} in Argo CD app {full(a)}: {label}",
             })
     for kind, message in facts_of(a)["conditions"]:
-        rows.append({"id": f"{full(a)}/condition/{kind}", "title": kind, "detail": message[:300], "state": {"label": "condition", "tone": "bad"},
+        bad = kind.endswith("Error")
+        rows.append({"id": f"{full(a)}/condition/{kind}", "title": kind, "detail": message[:300], "state": {"label": "error" if bad else "warning", "tone": "bad" if bad else "warn"},
                      "note": f"Argo CD app {full(a)}: {kind}: {message[:200]}"})
     return rows
 
