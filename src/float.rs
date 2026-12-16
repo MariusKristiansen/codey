@@ -205,6 +205,7 @@ impl App {
     pub(crate) fn new_panel_page(self: &Rc<Self>, tab: &Rc<Tab>, uri: &str, on_message: OnMessage) -> Rc<PanelPage> {
         let ucm = webkit::UserContentManager::new();
         themed_page(&ucm);
+        self.drag_by_header(&ucm);
         ucm.register_script_message_handler("codey", None);
         let weak_app = Rc::downgrade(self);
         let weak_tab = Rc::downgrade(tab);
@@ -314,6 +315,7 @@ impl App {
     }
 
     pub(crate) fn sync_strip(&self, win: &crate::Win) {
+        self.place_strip_buttons(win);
         for (panel, button) in win.panel_buttons.borrow().iter() {
             if win.docked.shown(*panel) {
                 button.add_css_class("codey-panel-active");

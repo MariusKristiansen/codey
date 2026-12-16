@@ -17,22 +17,30 @@ const EDGE: f32 = 56.0;
 pub enum Area {
     Start,
     End,
-    Top,
     Bottom,
 }
 
 impl Area {
-    pub const ALL: [Area; 4] = [Area::Start, Area::End, Area::Top, Area::Bottom];
+    pub const ALL: [Area; 3] = [Area::Start, Area::End, Area::Bottom];
 
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// Its place in a saved layout's sizes and open docks: start, end, top
+    /// (no longer a dock) and bottom.
+    fn saved(self) -> usize {
+        match self {
+            Area::Start => 0,
+            Area::End => 1,
+            Area::Bottom => 3,
+        }
     }
 
     fn name(self) -> &'static str {
         match self {
             Area::Start => "start",
             Area::End => "end",
-            Area::Top => "top",
             Area::Bottom => "bottom",
         }
     }
@@ -41,12 +49,12 @@ impl Area {
         Area::ALL.into_iter().find(|a| a.name() == name)
     }
 
-    /// Groups in a side dock stack top to bottom; in a top or bottom dock,
-    /// left to right.
+    /// Groups in a side dock stack top to bottom; in the bottom dock, left
+    /// to right.
     fn stack(self) -> gtk::Orientation {
         match self {
             Area::Start | Area::End => gtk::Orientation::Vertical,
-            Area::Top | Area::Bottom => gtk::Orientation::Horizontal,
+            Area::Bottom => gtk::Orientation::Horizontal,
         }
     }
 }
@@ -125,6 +133,30 @@ enum Zone {
     SessionSplit(Rc<SessionGroup>, Side, bool),
 }
 
+/// The script that lets a page's header (`.hb`) drag its panel: a press on
+/// the header, away from its controls, that moves far enough.
+const HEADER_DRAG: &str = r#"(() => {
+  let start = null;
+  addEventListener('mousedown', e => {
+    const header = e.button === 0 && e.target.closest && e.target.closest('.hb');
+    start = header && !e.target.closest('button, input, select, textarea, a, [contenteditable]') ? [e.screenX, e.screenY] : null;
+    if (start) e.preventDefault();
+  }, true);
+  addEventListener('mousemove', e => {
+    if (!start || !(e.buttons & 1)) { start = null; return; }
+    if (Math.hypot(e.screenX - start[0], e.screenY - start[1]) < 6) return;
+    start = null;
+    window.webkit.messageHandlers.codeyDrag.postMessage('');
+  }, true);
+  addEventListener('mouseup', () => { start = null; }, true);
+})();"#;
+
+thread_local! {
+    /// The panel whose header was last pressed: web views take the press
+    /// themselves, so a page asks for the drag and this says which panel.
+    static PRESSED: RefCell<Option<(std::rc::Weak<Win>, Panel, gtk::DragSource)>> = const { RefCell::new(None) };
+}
+
 /// The area name a panel in a window of its own is saved under.
 const WINDOW: &str = "window";
 
@@ -192,9 +224,8 @@ pub struct Docked {
     pub top_tabs: crate::toptabs::TopTabs,
     outer: gtk::Paned,
     inner: gtk::Paned,
-    upper: gtk::Paned,
     lower: gtk::Paned,
-    area_boxes: [gtk::Box; 4],
+    area_boxes: [gtk::Box; 3],
     center_box: gtk::Box,
     indicator: gtk::Box,
     indicator_rect: Cell<Option<gdk::Rectangle>>,
@@ -203,11 +234,11 @@ pub struct Docked {
     windows: RefCell<Vec<(Panel, gtk::Window)>>,
     /// Wires a slot when a panel gets one, the first time it is used.
     on_slot: RefCell<Option<WireSlot>>,
-    areas: RefCell<[Vec<Rc<PanelGroup>>; 4]>,
+    areas: RefCell<[Vec<Rc<PanelGroup>>; 3]>,
     pub center: RefCell<Vec<Vec<Rc<SessionGroup>>>>,
-    revealed: Cell<[bool; 4]>,
-    sizes: Cell<[i32; 4]>,
-    pending: Cell<[bool; 4]>,
+    revealed: Cell<[bool; 3]>,
+    sizes: Cell<[i32; 3]>,
+    pending: Cell<[bool; 3]>,
     pub current: RefCell<Weak<Tab>>,
     transient: RefCell<Option<Transient>>,
 }
@@ -342,11 +373,8 @@ impl Docked {
         let lower = frame_paned(gtk::Orientation::Vertical, false);
         lower.set_start_child(Some(&center_box));
         lower.set_end_child(Some(&area_boxes[Area::Bottom.index()]));
-        let upper = frame_paned(gtk::Orientation::Vertical, true);
-        upper.set_start_child(Some(&area_boxes[Area::Top.index()]));
-        upper.set_end_child(Some(&lower));
         let inner = frame_paned(gtk::Orientation::Horizontal, false);
-        inner.set_start_child(Some(&upper));
+        inner.set_start_child(Some(&lower));
         inner.set_end_child(Some(&area_boxes[Area::End.index()]));
         let outer = frame_paned(gtk::Orientation::Horizontal, true);
         outer.set_start_child(Some(&area_boxes[Area::Start.index()]));
@@ -362,7 +390,6 @@ impl Docked {
             top_tabs: crate::toptabs::TopTabs::new(),
             outer,
             inner,
-            upper,
             lower,
             area_boxes,
             center_box,
@@ -373,9 +400,9 @@ impl Docked {
             on_slot: RefCell::new(None),
             areas: RefCell::new(Default::default()),
             center: RefCell::new(Vec::new()),
-            revealed: Cell::new([false; 4]),
-            sizes: Cell::new([320, 560, 240, 280]),
-            pending: Cell::new([false; 4]),
+            revealed: Cell::new([false; 3]),
+            sizes: Cell::new([320, 560, 280]),
+            pending: Cell::new([false; 3]),
             current: RefCell::new(Weak::new()),
             transient: RefCell::new(None),
         }
@@ -478,15 +505,18 @@ impl Docked {
                 ..Default::default()
             });
         }
-        let r = self.revealed.get();
-        DockLayout { panels, reveal: r, sizes: self.sizes.get() }
+        let (mut reveal, mut sizes) = ([false; 4], [0; 4]);
+        for a in Area::ALL {
+            reveal[a.saved()] = self.revealed.get()[a.index()];
+            sizes[a.saved()] = self.sizes.get()[a.index()];
+        }
+        DockLayout { panels, reveal, sizes }
     }
 
     fn area_paned(&self, area: Area) -> (&gtk::Paned, bool) {
         match area {
             Area::Start => (&self.outer, true),
             Area::End => (&self.inner, false),
-            Area::Top => (&self.upper, true),
             Area::Bottom => (&self.lower, false),
         }
     }
@@ -518,9 +548,6 @@ impl Docked {
             self.apply_size(area);
         } else if !show {
             b.set_visible(false);
-        }
-        if area == Area::Top {
-            self.place_bars();
         }
     }
 
@@ -594,12 +621,11 @@ impl Docked {
     /// Puts the tab bars of the groups right under the top bar into it, and
     /// the others above their groups.
     fn place_bars(&self) {
-        let under_top_bar = !self.area_boxes[Area::Top.index()].get_visible();
         let center = self.center.borrow();
         let mut held = Vec::new();
         for column in center.iter() {
             for (row, g) in column.iter().enumerate() {
-                if row == 0 && under_top_bar {
+                if row == 0 {
                     if g.bar.parent().as_ref() == Some(g.root.upcast_ref()) {
                         g.root.remove(&g.bar);
                     }
@@ -623,28 +649,30 @@ impl Docked {
 
     /// The drop zone at a point of `root`, for a drag of `item`, with the
     /// rectangle to highlight.
+    /// Docking a dragged panel at an edge of the window, with the rectangle
+    /// to highlight.
+    fn edge_zone(&self, item: &Dragged, area: Area) -> Option<(Zone, graphene::Rect)> {
+        let Dragged::Panel(_) = item else { return None };
+        let (w, h) = (self.root.width() as f32, self.root.height() as f32);
+        let r = match area {
+            Area::Start => graphene::Rect::new(0.0, 0.0, (w / 4.0).min(320.0), h),
+            Area::End => graphene::Rect::new(w - (w / 4.0).min(320.0), 0.0, (w / 4.0).min(320.0), h),
+            Area::Bottom => graphene::Rect::new(0.0, h - (h / 4.0).min(240.0), w, (h / 4.0).min(240.0)),
+        };
+        Some((Zone::Edge(area), r))
+    }
+
     fn zone_at(&self, item: &Dragged, x: f32, y: f32) -> Option<(Zone, graphene::Rect)> {
         let (w, h) = (self.root.width() as f32, self.root.height() as f32);
         let pt = graphene::Point::new(x, y);
         match item {
             Dragged::Panel(_) => {
-                let edge = |a: Area| {
-                    let r = match a {
-                        Area::Start => graphene::Rect::new(0.0, 0.0, (w / 4.0).min(320.0), h),
-                        Area::End => graphene::Rect::new(w - (w / 4.0).min(320.0), 0.0, (w / 4.0).min(320.0), h),
-                        Area::Top => graphene::Rect::new(0.0, 0.0, w, (h / 4.0).min(240.0)),
-                        Area::Bottom => graphene::Rect::new(0.0, h - (h / 4.0).min(240.0), w, (h / 4.0).min(240.0)),
-                    };
-                    Some((Zone::Edge(a), r))
-                };
+                let edge = |a: Area| self.edge_zone(item, a);
                 if x < EDGE {
                     return edge(Area::Start);
                 }
                 if x > w - EDGE {
                     return edge(Area::End);
-                }
-                if y < EDGE {
-                    return edge(Area::Top);
                 }
                 if y > h - EDGE {
                     return edge(Area::Bottom);
@@ -1013,6 +1041,11 @@ impl App {
             Some(gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(&win) }).to_value()))
         });
         self.tear_off_panel(&drag, win, panel);
+        let ww = Rc::downgrade(win);
+        drag.connect_begin(move |gesture, sequence| {
+            let pressed = gesture.point(sequence).filter(|(_, y)| *y <= PANEL_HEADER).map(|_| (ww.clone(), panel, gesture.clone()));
+            PRESSED.with(|p| *p.borrow_mut() = pressed);
+        });
         slot.add_controller(drag);
         let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
         slot.connect_map(move |_| {
@@ -1085,6 +1118,69 @@ impl App {
         }
         self.sync_strip(win);
         self.save_if_changed();
+    }
+
+    /// Puts each strip button on the strip by the dock its panel is in, or
+    /// would open in: the right dock's on the right strip, the left dock's at
+    /// the top of the left strip and the bottom dock's at its foot.
+    pub(crate) fn place_strip_buttons(&self, win: &Win) {
+        let area_of = |panel: Panel| {
+            win.docked.group_of(panel).map(|(a, _)| a).unwrap_or_else(|| {
+                win.saved_places.borrow().iter().find(|p| p.name == panel.name()).and_then(|p| Area::from_name(&p.area)).unwrap_or(panel.home())
+            })
+        };
+        let buttons = win.panel_buttons.borrow();
+        for (strip, area) in [(&win.strip_start, Area::Start), (&win.strip_bottom, Area::Bottom), (&win.strip, Area::End)] {
+            let wanted: Vec<&gtk::Button> = buttons.iter().filter(|(p, _)| area_of(*p) == area).map(|(_, b)| b).collect();
+            let mut have = Vec::new();
+            let mut c = strip.first_child();
+            while let Some(w) = c {
+                c = w.next_sibling();
+                have.push(w);
+            }
+            if have.len() == wanted.len() && have.iter().zip(&wanted).all(|(h, w)| h == w.upcast_ref::<gtk::Widget>()) {
+                continue;
+            }
+            for b in wanted {
+                b.unparent();
+                strip.append(b);
+            }
+        }
+        win.strip_left.set_visible(win.strip_start.first_child().is_some() || win.strip_bottom.first_child().is_some());
+    }
+
+    /// Lets a page's header drag its panel, as a native header does.
+    pub(crate) fn drag_by_header(self: &Rc<Self>, ucm: &webkit::UserContentManager) {
+        use webkit::{UserContentInjectedFrames, UserScript, UserScriptInjectionTime};
+        ucm.add_script(&UserScript::new(HEADER_DRAG, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::End, &[], &[]));
+        ucm.register_script_message_handler("codeyDrag", None);
+        let wa = Rc::downgrade(self);
+        ucm.connect_script_message_received(Some("codeyDrag"), move |_, _| {
+            let Some(app) = wa.upgrade() else { return };
+            let Some((ww, panel, gesture)) = PRESSED.with(|p| p.borrow_mut().take()) else { return };
+            if let (Some(win), Some(device)) = (ww.upgrade(), gesture.device()) {
+                gesture.reset();
+                app.begin_panel_drag(&win, panel, &device);
+            }
+        });
+    }
+
+    fn begin_panel_drag(self: &Rc<Self>, win: &Rc<Win>, panel: Panel, device: &gdk::Device) {
+        let slot = win.docked.slot(panel);
+        let Some(surface) = slot.native().and_then(|n| n.surface()) else { return };
+        let content = gdk::ContentProvider::for_value(&glib::BoxedAnyObject::new(DragItem::Panel { panel, window: win_id(win) }).to_value());
+        let Some(drag) = gdk::Drag::begin(&surface, device, &content, gdk::DragAction::MOVE, 0.0, 0.0) else { return };
+        gtk::DragIcon::set_from_paintable(&drag, &gtk::WidgetPaintable::new(Some(&slot)), 0, 0);
+        drag.connect_dnd_finished(|drag| drag.drop_done(true));
+        let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+        drag.connect_cancel(move |drag, reason| {
+            drag.drop_done(false);
+            if reason == gdk::DragCancelReason::NoTarget
+                && let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade())
+            {
+                glib::idle_add_local_once(move || app.panel_window(&win, panel, (0, 0), true));
+            }
+        });
     }
 
     /// Ends a drag of a panel that was dropped outside every codey window:
@@ -1238,6 +1334,33 @@ impl App {
             true
         });
         d.top_tabs.add_controller(drop);
+
+        for (strip, area) in [(&win.strip_left, Area::Start), (&win.strip, Area::End)] {
+            let drop = gtk::DropTarget::new(glib::BoxedAnyObject::static_type(), gdk::DragAction::MOVE);
+            drop.set_preload(true);
+            let ww = Rc::downgrade(win);
+            drop.connect_motion(move |target, _, _| {
+                let Some(win) = ww.upgrade() else { return gdk::DragAction::empty() };
+                let zone = target.value().and_then(|v| dragged(&v, win_id(&win))).and_then(|item| win.docked.edge_zone(&item, area));
+                win.docked.show_indicator(zone.as_ref().map(|z| z.1));
+                if zone.is_some() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() }
+            });
+            let ww = Rc::downgrade(win);
+            drop.connect_leave(move |_| {
+                if let Some(win) = ww.upgrade() {
+                    win.docked.show_indicator(None);
+                }
+            });
+            let (wa, ww) = (Rc::downgrade(self), Rc::downgrade(win));
+            drop.connect_drop(move |_, value, _, _| {
+                let (Some(app), Some(win)) = (wa.upgrade(), ww.upgrade()) else { return false };
+                win.docked.show_indicator(None);
+                let Some(Dragged::Panel(panel)) = dragged(value, win_id(&win)) else { return false };
+                app.drop_panel(&win, panel, Zone::Edge(area));
+                true
+            });
+            strip.add_controller(drop);
+        }
     }
 
     fn drop_session(self: &Rc<Self>, win: &Rc<Win>, page: &adw::TabPage, zone: Zone) {
@@ -1636,7 +1759,7 @@ impl App {
     /// Puts the panels back where a saved layout had them.
     pub(crate) fn restore_layout(self: &Rc<Self>, win: &Rc<Win>, layout: &DockLayout) {
         *win.saved_places.borrow_mut() = layout.panels.clone();
-        win.docked.sizes.set(layout.sizes.map(|s| s.max(0)).map(|s| if s == 0 { 300 } else { s }));
+        win.docked.sizes.set(Area::ALL.map(|a| layout.sizes[a.saved()]).map(|s| if s <= 0 { 300 } else { s }));
         let mut places: Vec<(Area, PanelPlace)> = layout.panels.iter().filter_map(|p| Some((Area::from_name(&p.area)?, p.clone()))).collect();
         places.sort_by_key(|(a, p)| (a.index(), p.column, p.depth));
         for (area, p) in &places {
@@ -1656,7 +1779,7 @@ impl App {
             }
         }
         for area in Area::ALL {
-            win.docked.set_revealed(area, layout.reveal[area.index()]);
+            win.docked.set_revealed(area, layout.reveal[area.saved()]);
         }
         for p in layout.panels.iter().filter(|p| p.area == WINDOW) {
             if let Some(panel) = Panel::from_name(&p.name) {
