@@ -23,6 +23,16 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
         ("jira.py", include_str!("../plugins/jira/jira.py")),
         ("jira-symbolic.svg", include_str!("../plugins/jira/jira-symbolic.svg")),
     ]),
+    ("kubernetes", &[
+        ("plugin.json", include_str!("../plugins/kubernetes/plugin.json")),
+        ("kubernetes.py", include_str!("../plugins/kubernetes/kubernetes.py")),
+        ("kubernetes-symbolic.svg", include_str!("../plugins/kubernetes/kubernetes-symbolic.svg")),
+    ]),
+    ("argocd", &[
+        ("plugin.json", include_str!("../plugins/argocd/plugin.json")),
+        ("argocd.py", include_str!("../plugins/argocd/argocd.py")),
+        ("argocd-symbolic.svg", include_str!("../plugins/argocd/argocd-symbolic.svg")),
+    ]),
 ];
 
 #[derive(Deserialize)]
