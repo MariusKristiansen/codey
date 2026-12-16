@@ -128,10 +128,10 @@ def work(repo, patterns):
     return {"cards": cards, "refresh": 300}
 
 
-VIEWS = ["Sprint", "Mine"]
+VIEWS = ["This sprint", "All mine"]
 QUERIES = {
-    "Sprint": "sprint in openSprints() AND assignee = currentUser()",
-    "Mine": "assignee = currentUser() AND resolution is EMPTY",
+    "This sprint": "sprint in openSprints() AND assignee = currentUser()",
+    "All mine": "assignee = currentUser() AND resolution is EMPTY",
 }
 NOT_STARTED = {"to do", "open", "backlog", "new", "til utføring", "selected for development"}
 
@@ -167,7 +167,7 @@ def issue_row(d):
 
 
 def panel(view):
-    found = json.loads(jira("issue", "list", "-q", QUERIES.get(view, QUERIES["Mine"]), "--order-by", "updated", "--raw") or "[]")
+    found = json.loads(jira("issue", "list", "-q", QUERIES.get(view, QUERIES[VIEWS[0]]), "--order-by", "updated", "--raw") or "[]")
     groups = {}
     for d in found:
         row, status, done = issue_row(d)
@@ -175,7 +175,7 @@ def panel(view):
     order = sorted(groups, key=lambda k: (k[0], stage(k[1])))
     out = [{"title": status, "summary": str(len(groups[(done, status)])), "open": not done, "rows": groups[(done, status)]} for done, status in order]
     left = sum(len(rows) for (done, _), rows in groups.items() if not done)
-    words = "in the sprint" if view == "Sprint" else "assigned to you"
+    words = "in the sprint" if view == VIEWS[0] else "assigned to you"
     return {"summary": f"{left} open issue{'s' if left != 1 else ''} {words}", "tone": "neutral", "groups": out, "refresh": 120}
 
 
