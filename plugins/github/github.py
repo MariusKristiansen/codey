@@ -560,7 +560,7 @@ def draft_row(d):
         "state": {"label": "Draft", "tone": "accent"},
         "actions": [{"id": "publish", "label": "Resolve" if d["kind"] == "resolve" else "Publish", "tip": "Publish as you",
                      "confirm": f"{what} on {where}, published as you" + (f":\n\n{shown}" if shown else "?")},
-                    {"id": "discard", "label": "Discard", "confirm": "Discard this draft?"}],
+                    {"id": "discard", "label": "Discard", "confirm": "The draft is deleted. Nothing is published."}],
         "rows": [{"id": f"draft|{d['id']}/{i}", "title": l[:300]} for i, l in enumerate(lines)],
     }
 
@@ -583,7 +583,7 @@ def thread_row(repo, number, t, user):
         "state": state,
         "note": f"Review thread {t['id']} on PR {repo}#{number} at {anchor(t)}: read it with github_threads and draft an answer.",
         "actions": [{"id": "open", "label": "Open", "tip": "Open in the browser"},
-                    {"id": "resolve", "label": "Resolve", "confirm": f"Resolve the thread at {anchor(t)}?"}],
+                    {"id": "resolve", "label": "Resolve", "confirm": f"The thread on {repo}#{number} is marked resolved on GitHub, as you."}],
         "rows": [{"id": f"{t['id']}/{i}", "title": clean(c["body"]).replace("\n", " ")[:200],
                   "detail": f"{login_of(c)}{' (agent)' if by_agent(c) else ''}, {ago(c.get('createdAt'))}"}
                  for i, c in enumerate(comments)],
@@ -634,7 +634,7 @@ def rooms_panel():
     parts = [f"{len(waiting)} draft{'s' if len(waiting) != 1 else ''} to publish"] if waiting else []
     parts += [f"{mine} yours to answer"] if mine else []
     parts += [f"{agent} for your agent"] if agent else []
-    return {"summary": f"{count} open" + (": " + ", ".join(parts) if parts else ""),
+    return {"summary": ", ".join(parts) if parts and not count else f"{count} open" + (": " + ", ".join(parts) if parts else ""),
             "tone": "warn" if parts else "neutral", "groups": groups, "refresh": 60}
 
 
