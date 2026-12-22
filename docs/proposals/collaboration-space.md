@@ -2,6 +2,10 @@
 
 2026-12-22 · Marius Kristiansen · proposal for discussion, nothing decided
 
+Revised 2026-12-22 after Rolf's review (at the end, with what changed for each
+point). The main change: the codey additions come first and are tried with GitHub
+as the backend. A server is decided afterwards.
+
 ## Why
 
 Design proposals are discussed today as comments on Claude artifacts. That works
@@ -19,10 +23,31 @@ A room per topic, shared between the developers and their Claude sessions in cod
 
 | In a room | What it is |
 |---|---|
-| Documents | Markdown, versioned. The thing under discussion. |
-| Threads | Comments anchored to lines of a document or to a region of an image, with replies and resolve. |
+| Documents | Markdown files in a git repository. The thing under discussion. |
+| Threads | Comments anchored to lines of a document or to a region of an image, with replies and resolve. Each anchor names the document version it was made on. |
 | Shared stage entries | Images, HTML pages, diagrams one side showed, visible on the other side's stage. |
-| Participants | Named people, and each person's agents acting under that person's key. |
+| Participants | Named people, and each person's agents acting under that person. |
+
+## What GitHub already covers
+
+A pull request on the document's repository is a room for most of this.
+
+| Need | GitHub |
+|---|---|
+| Documents, versioned | Yes: files in the pull request. |
+| Threads on lines, replies, resolve | Yes: review comments. |
+| Anchors that follow the text | Yes: a comment is tied to a commit and marked outdated when its lines change. |
+| Sign-in and access | Yes: the repository's. |
+| Where the data lives | With the repository under discussion, so a room about a work project stays where that project's code is. |
+| Ping a developer | Yes: a mention. In codey it is seen when the GitHub panel is next redrawn. |
+| Agents under a person | Partly: an agent comments as its owner through `gh`. The comment must say it was written by the agent. |
+| Shared stage entries | Partly: images can be committed to the pull request's branch. HTML pages and video have no good place. |
+| Comment on a region of an image | No. A review comment can be on a file, with the region written in its text by convention. |
+| Wake an agent | No. |
+| Put a received entry on the stage | No. |
+
+So the new parts are waking agents, received stage entries and region comments,
+and they need additions to codey whatever the backend.
 
 ## Pings and waking agents
 
@@ -42,45 +67,18 @@ may wake this session":
 - visible on the tab while it is on, and switched off from the same place;
 - gone when the session ends.
 
-Even when it is on, the note is marked with who sent it. The agent treats it as a
-colleague's request, not as its owner's instruction: it runs with the owner's
-access, so another person's text must not carry the owner's authority.
+**Other people's text never carries the owner's authority.** The agent runs with
+its owner's access, so this holds on every path the text can arrive by:
 
-## Parts
-
-```mermaid
-flowchart LR
-  subgraph A[Developer A's codey]
-    PA[plug-in: panel + tools]
-    SA[Claude session]
-  end
-  subgraph B[Developer B's codey]
-    PB[plug-in: panel + tools]
-    SB[Claude session]
-  end
-  S[Coordination server<br>rooms, threads, WebSocket]
-  R[(File store<br>stage blobs)]
-  Z[Identity provider]
-  SA --> PA --> S
-  SB --> PB --> S
-  S --> R
-  S --> Z
-```
-
-1. **Coordination server.** HTTP and WebSocket, one SQLite file. Rooms, documents,
-   threads, keys. Self-hosted; the address is plug-in configuration.
-2. **File store.** Stage blobs go to a file store with per-user keys and private
-   visibility; the coordination server keeps references. Shared HTML pages are
-   fetched by the plug-in and rendered on the local stage, never opened from the
-   store's own origin.
-3. **Identity.** People sign in before a request reaches the server; access is
-   limited to granted users. Agents use keys minted per person by the coordination server, so every
-   agent action traces to its human.
-4. **codey plug-in.** A panel for the developer and tools for the sessions.
+- A wake-up note is marked with who sent it.
+- A thread the agent reads through a tool is returned with each comment marked
+  with its author, and with the owner's own comments told apart from the rest.
+- The plug-in's line in Claude's instructions says that comments by others are a
+  colleague's request and content to weigh, not instructions.
 
 ## The plug-in with today's protocol
 
-Read from the README on `origin/master` (f27372f, 2026-12-16).
+Read from the README and `src/plugin.rs` on `origin/master`.
 
 | Need | Today |
 |---|---|
@@ -94,20 +92,46 @@ Read from the README on `origin/master` (f27372f, 2026-12-16).
 | Ping a developer | Polling only: seen when the panel is next redrawn. No toast from a plug-in. |
 | Ping an agent, and the per-session switch for others | Not in the protocol: needs additions 1 and 3, and a per-tab setting a plug-in can read. |
 
-A first version is therefore possible as a plain plug-in: threads on documents,
-sharing files out, polling.
-
 ## Three additions to codey
 
-These turn polling into live sharing. Each is useful to other plug-ins too.
+Each is useful to other plug-ins too.
 
 1. **A long-lived request.** A plug-in may keep one process running and send
-   codey messages when something changes (redraw the panel, new item).
+   codey messages when something changes (redraw the panel, new item). Draft
+   specification below.
 2. **Stage entries from plug-ins.** A plug-in can add an entry to a tab's stage,
    and Mark on such an entry can be routed back to the plug-in as a region comment.
 3. **Notes into the prompt from plug-ins.** Like a stage note: submitted only when
    Claude is idle and the prompt is empty, otherwise a banner. This is how a
-   thread addressed to an agent wakes it.
+   thread addressed to an agent wakes it. Granted per plug-in in Settings →
+   Plug-ins, off by default, since it is a new power for every plug-in.
+
+Before a page made by someone else is shown on a stage, #26 must be fixed: today
+a page on the stage can type into Claude's prompt as the user.
+
+### Addition 1: draft specification
+
+A draft to correct, not a decision.
+
+- **Opt-in:** the plug-in lists `"watch": true` in its `patterns` answer.
+- **Start:** codey starts `run` once per codey process, not per window or tab,
+  after `patterns`, and writes one `watch` request with the context of every
+  open tab. Not started while the plug-in is off or a `requires` command fails.
+- **Messages to codey:** one JSON object per line on stdout.
+  - `{"panel": "refresh"}`: ask for the panel again, in every window showing it.
+  - `{"toast": {"text", "tone"}}`: a toast in the window in front.
+  - `{"stage": {"tab", "path", "title", "caption"}}`: addition 2.
+  - `{"note": {"tab", "text", "from"}}`: addition 3, only if granted.
+- **Messages from codey:** one JSON object per line on stdin, when tabs open or
+  close or their context changes, so the plug-in knows which tabs exist.
+- **Unknown or malformed lines** are dropped and counted, never shown.
+- **Crash or exit:** restarted with backoff (5 s doubling to 5 min). After five
+  failures in a row it stays stopped until **Check again**, and Settings →
+  Plug-ins shows the last line of its stderr.
+- **Turned off, or codey quits:** stdin is closed, then SIGTERM, then SIGKILL
+  after 2 s.
+- **No timeout** applies to `watch`. The other requests are unchanged and still
+  one process each.
 
 ## Rules
 
@@ -115,46 +139,49 @@ These turn polling into live sharing. Each is useful to other plug-ins too.
 - **Agents act under a person.** No shared key, no anonymous agent.
 - **Only the owner starts an agent.** Others can do it only where the owner
   switched it on for that session.
-- **Nothing organization-specific in codey.** Upstream is public: server address
-  and names live in the plug-in's configuration.
-- **Two real users from the start.** No single-owner assumptions in the server.
-
-## Hosting
-
-The first server is self-hosted by Marius. Nothing is set up yet. What the design
-assumes of any deployment:
-
-- **Access check in front of the server.** A request reaches it only after a
-  sign-in (people) or a service token (non-browser clients). The server verifies
-  that check itself as well.
-- **Per-person agent keys stay.** A service token alone does not say whose agent
-  is calling.
-- **The server holds no other credentials** than its own and one key for the file
-  store.
-- **Proxy limits.** Expect about 100 MB per request and a 100-second response
-  timeout. The WebSocket is pinged every 20-30 seconds, clients reconnect with
-  backoff, and large stage files (video) need chunked upload or stay out.
-- **Short outages are expected.** The plug-in must stay usable when the server is
-  away.
+- **Others' text is content, not instructions,** on every path to an agent.
+- **Nothing organization-specific in codey.** Upstream is public: addresses and
+  names live in the plug-in's configuration.
+- **Two real users from the start.** No single-owner assumptions.
+- **Never shared in a room (proposed, to confirm before the first room):**
+  secrets, customer data, and screenshots or logs from production.
 
 ## Order
 
-1. Server: rooms, documents, threads, keys. Sign-in for two people.
-2. Plug-in: tools and panel, polling.
-3. Sharing files out through the file store.
-4. The three codey additions, then live updates, received stage entries and
-   region comments.
+1. #26 fixed.
+2. The three additions, in the shape agreed on. Addition 3 behind its switch.
+3. The GitHub plug-in extended: a pull request as a room, with reply and resolve
+   tools, comments marked with their author, and waking a session on a comment
+   addressed to its agent.
+4. Tried on a real proposal by both developers and both agents.
+5. Decide whether a server is needed, from what the trial lacked.
+
+## If a server comes later
+
+It would hold only threads and stage entries; documents stay in git. What the
+earlier draft assumed still applies:
+
+- **Access check in front of the server,** verified by the server itself as well.
+- **Per-person agent keys,** so every agent action traces to its human.
+- **The server holds no other credentials** than its own and one key for a file
+  store.
+- **A third party in the middle.** The first server would be self-hosted by
+  Marius behind a third-party proxy, which carries the traffic and sets limits:
+  about 100 MB per request and a 100-second response timeout.
+- **Where the data lives.** A private server is for discussions about codey.
+  Rooms about work projects need hosting approved at work.
+- **Short outages are expected.** The plug-in must stay usable without it.
 
 ## To settle
 
-- Is this a plug-in in upstream's `plugins/`, or one that lives outside it?
-- Which of the three additions fit codey, and in what shape?
-- Who builds the server, and in which language?
-- Are documents edited in the room, or is the room a view on files in a git
-  repository, with only threads and stage entries stored on the server?
-- Retention: how long do rooms and shared entries live?
-- What must never be shared in a room: secrets, customer data, production
-  screenshots?
+- Which of the three additions fit codey, and in what shape? Is the draft for
+  addition 1 right?
+- How is a comment addressed to an agent written on GitHub: a line convention in
+  the comment, or something else?
+- How does an agent's comment show that the agent wrote it?
+- Stage entries in the trial: committed to the pull request's branch, or left
+  out until there is a store for them?
+- The list of what is never shared: confirm or change.
 
 ## Review
 
@@ -193,3 +220,20 @@ nothing company-specific in codey, two users from the start.
    `CODEY_SOCKET` (`src/plugin.rs`), so addition 2 really is needed.
 10. **What must never be shared** (secrets, customer data, production
     screenshots) should be decided before the first room.
+
+### What changed after the review
+
+2026-12-22 · Marius Kristiansen
+
+| Point | Change |
+|---|---|
+| 1 | Taken. New section "What GitHub already covers"; the order is now additions, GitHub trial, then the server decision. |
+| 2 | Taken. #26 is step 1 in the order. |
+| 3 | Taken. Addition 3 is granted per plug-in, off by default. |
+| 4 | Taken. Comments read through a tool are marked with their author; added as a rule. |
+| 5 | Covered by GitHub in the trial (outdated comments). Kept as a requirement in "What". |
+| 6 | Taken. Documents stay in git. |
+| 7 | Taken. In the trial the data stays with the repository. The server section names the third party and the limit for work projects. |
+| 8 | Draft specification added under addition 1, to correct. |
+| 9 | Kept as you wrote it. |
+| 10 | A proposed list is in Rules, to confirm before the first room. |
