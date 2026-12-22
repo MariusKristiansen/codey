@@ -319,7 +319,7 @@ def work(repo, detail):
 # See docs/proposals/collaboration-space.md. Everything here polls; nothing wakes a session.
 
 AGENT_MARK = "<!-- codey:agent -->"
-THREAD_FIELDS = "id isResolved isOutdated path line originalLine comments(first:50){nodes{body author{login} createdAt url}}"
+THREAD_FIELDS = "id isResolved isOutdated subjectType path line originalLine comments(first:50){nodes{body author{login} createdAt url}}"
 ROOM = """query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){
 title url state headRefOid comments(last:30){nodes{body author{login} createdAt}}
 reviewThreads(first:100){nodes{%s}}}}}""" % THREAD_FIELDS
@@ -371,8 +371,15 @@ def who(comment, me):
     return f"other: {login}'s agent" if agent else f"other: {login}"
 
 
+SIGNATURE = re.compile(r"^🤖 \*[^*\n]*'s Claude session:\*\n+")
+
+
 def clean(body):
-    return (body or "").replace(AGENT_MARK, "").strip()
+    """A comment's text without the agent mark and signature line; `who` says who wrote it."""
+    body = body or ""
+    if AGENT_MARK in body:
+        body = SIGNATURE.sub("", body.replace(AGENT_MARK, "").strip())
+    return body.strip()
 
 
 def signed(body, me):
@@ -410,7 +417,7 @@ def room_of(arguments, context):
 
 
 def anchor(thread):
-    line = thread.get("line") or thread.get("originalLine")
+    line = None if thread.get("subjectType") == "FILE" else thread.get("line") or thread.get("originalLine")
     return thread["path"] + (f":{line}" if line else "")
 
 
@@ -466,7 +473,12 @@ def tool(name, arguments, context):
                 args += ["-F", f"line={int(arguments['line'])}", "-f", "side=RIGHT"]
             else:
                 args += ["-f", "subject_type=file"]
-            return {"text": "Commented: " + gh(*args)["html_url"]}
+            try:
+                return {"text": "Commented: " + gh(*args)["html_url"]}
+            except RuntimeError as e:
+                if "422" in str(e) and arguments.get("line"):
+                    raise RuntimeError(f"GitHub refused {arguments['path']}:{arguments['line']}: a line comment must be on a line in the pull request's diff. Leave `line` out to comment on the file.")
+                raise
         return {"text": "Commented: " + gh("api", f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")["html_url"]}
     return {"error": f"unknown tool {name}"}
 
