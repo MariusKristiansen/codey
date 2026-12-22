@@ -88,7 +88,7 @@ Read from the README on `origin/master` (f27372f, 2026-12-16).
 | A panel listing rooms and open threads, with reply and resolve buttons | Yes: `panel` and `action`. |
 | New comments appear without asking | Polling only: the panel is redrawn on its `refresh` interval. codey starts the plug-in once per request, so there is no connection to push on. |
 | Share a stage entry out | Yes, by path: the session knows the file it showed and passes it to the share tool. |
-| Put a received entry on the stage | Not in the protocol. Not checked: whether a plug-in process has `CODEY_TAB` and `CODEY_SOCKET`, so that it could run `codey show`. |
+| Put a received entry on the stage | Not in the protocol. A plug-in process has neither `CODEY_TAB` nor `CODEY_SOCKET` (only tab shells do), so it can't run `codey show`. |
 | Comment on a region of a shared image | Not in the protocol. Mark exists for the user's own notes to Claude only. |
 | Wake a session when a thread is addressed to it | Not in the protocol. A session sees new threads when it next calls a tool. |
 | Ping a developer | Polling only: seen when the panel is next redrawn. No toast from a plug-in. |
@@ -155,3 +155,41 @@ assumes of any deployment:
 - Retention: how long do rooms and shared entries live?
 - What must never be shared in a room: secrets, customer data, production
   screenshots?
+
+## Review
+
+2026-12-22 · Rolf Lunder
+
+**What's good:** the why is concrete, waking someone else's agent is designed
+with care, and the rules hold up: explicit sharing, agents always under a person,
+nothing company-specific in codey, two users from the start.
+
+1. **Alternatives aren't weighed.** GitHub pull request review comments already
+   anchor to lines, with replies, resolve and sign-in, so version 1 largely
+   duplicates them. What's new is waking agents, shared stage entries and
+   comments on image regions, and those need the three codey additions whatever
+   the backend. Suggestion: build the additions first, try them with GitHub as
+   the backend, and decide on a server afterwards.
+2. **Colleagues' HTML pages on the stage aren't safe yet.** Today a page on the
+   stage can type into Claude's prompt as the user: #26. That must be fixed
+   before any shared page is shown.
+3. **Addition 3 lets a plug-in type into Claude's prompt.** That's a new power
+   for every plug-in, including ones users install themselves. It should be
+   granted per plug-in in Settings, off by default.
+4. **Text the owner's agent reads through a tool must be marked as well.** Wake-up
+   notes from others are marked, but a thread the agent reads itself isn't.
+   Otherwise a colleague's comment carries the owner's authority.
+5. **Anchors drift.** Each anchor should name the document version it was made
+   on, and the panel should move it or mark it outdated when the text changes.
+6. **Documents:** keep them in git and store only threads and stage entries on
+   the server. This proposal already lives in `docs/proposals/`.
+7. **Where the data lives.** A private server is fine for discussions about
+   codey. Rooms about work projects need hosting approved at work. If the proxy
+   limits above are Cloudflare's, say that there is a third party in the middle.
+8. **Addition 1 needs its own short specification:** who starts and restarts the
+   process, what happens on a crash, when the plug-in is turned off or with
+   several windows, and the message format back to codey.
+9. **The table above** now says that plug-in processes have no `CODEY_TAB` or
+   `CODEY_SOCKET` (`src/plugin.rs`), so addition 2 really is needed.
+10. **What must never be shared** (secrets, customer data, production
+    screenshots) should be decided before the first room.
